@@ -100,6 +100,10 @@ def parse_francetravail(html):
 
 
 async def fetch_extended(client, search: SearchInput):
+    if search.source == "quirecrute":
+        from app.quirecrute import fetch_quirecrute
+
+        return await fetch_quirecrute(client, search)
     if search.source == "polytech":
         from app.polytech import fetch_polytech
 
