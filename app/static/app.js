@@ -260,6 +260,7 @@ async function refresh() {
   state.refreshing = true;
   try {
     const params = new URLSearchParams({ limit: "100" });
+    params.set("sort", $("publication-sort").value);
     if ($("source-filter").value)
       params.set("source", $("source-filter").value);
     if (state.filter === "history") params.set("include_unmatched", "true");
@@ -602,6 +603,7 @@ $("logout").addEventListener("click", async () => {
   }
 });
 $("source-filter").addEventListener("change", refresh);
+$("publication-sort").addEventListener("change", refresh);
 let queryTimer;
 $("job-query").addEventListener("input", () => {
   clearTimeout(queryTimer);

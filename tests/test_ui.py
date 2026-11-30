@@ -136,6 +136,39 @@ def test_all_history_requests_retained_unmatched_offers(page):
     assert any("include_unmatched=true" in url for url in requested)
 
 
+def test_publication_sort_controls_order_and_preserves_filters_on_mobile(page):
+    from playwright.sync_api import expect
+
+    requested = []
+    base = {
+        "source": "linkedin", "company": "Example", "location": "Paris",
+        "contract": "Stage", "status": "sent", "first_seen": time.time(),
+        "url": "https://www.linkedin.com/jobs/view/123/", "applied": False,
+    }
+    newer = {**base, "key": "linkedin:new", "title": "New Cloud", "published_label": "il y a 2 h"}
+    older = {**base, "key": "linkedin:old", "title": "Old Cloud", "published_label": "il y a 3 j"}
+    unknown = {**base, "key": "linkedin:unknown", "title": "Unknown Cloud", "published_label": ""}
+
+    def jobs(route):
+        requested.append(route.request.url)
+        order = [older, newer, unknown] if "sort=published_asc" in route.request.url else [
+            newer, older, unknown
+        ]
+        route.fulfill(json=order)
+
+    page.route("**/api/jobs?*", jobs)
+    page.reload()
+    expect(page.locator("#jobs h3 a")).to_have_text(["New Cloud", "Old Cloud", "Unknown Cloud"])
+    page.locator("#source-filter").select_option("linkedin")
+    page.get_by_role("button", name="Alerted", exact=True).click()
+    page.get_by_label("Sort offers by date").select_option("published_asc")
+    expect(page.locator("#jobs h3 a")).to_have_text(["Old Cloud", "New Cloud", "Unknown Cloud"])
+    assert any("sort=published_asc" in u and "source=linkedin" in u and "status=sent" in u
+               for u in requested)
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
 @pytest.mark.parametrize(
     "source,label", [("polytech", "Career Polytech"), ("quirecrute", "QuiRecrute")]
 )

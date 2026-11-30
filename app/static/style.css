@@ -629,6 +629,9 @@ h3 {
 }
 .feed-tools {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
   gap: 9px;
 }
 .feed-tools input {
@@ -638,6 +641,7 @@ h3 {
 .feed-tools select {
   font-size: 10px;
   padding: 10px 11px;
+  max-width: 100%;
 }
 .feed-tabs {
   display: flex;
@@ -1159,8 +1163,8 @@ pre {
     width: 100%;
   }
   .feed-tools input {
-    flex: 1;
-    width: 0;
+    flex: 1 1 100%;
+    width: 100%;
   }
   .feed-tabs {
     gap: 20px;
