@@ -181,9 +181,10 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         status: Literal["baseline", "pending", "sent", "failed"] | None = None,
         q: str | None = Query(default=None, max_length=200),
         include_unmatched: bool = False,
+        sort: Literal["discovered_desc", "published_desc", "published_asc"] = "discovered_desc",
     ):
         jobs = request.app.state.store.jobs(
-            limit, source, status, q, request.state.user["id"], include_unmatched
+            limit, source, status, q, request.state.user["id"], include_unmatched, sort
         )
         for job in jobs:
             job.pop("user_id", None)

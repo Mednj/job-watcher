@@ -102,6 +102,13 @@ wait and drain after the user's bot and chat are configured.
 Publication dates have limited precision: LinkedIn returns a calendar date and
 relative label; HelloWork cards expose a relative label. Those labels are
 displayed as reported. They are not precise publication-to-detection latency.
+The radar defaults to Published: newest first and also offers oldest first and
+the previous discovery-date ordering. Sorting happens before the result limit
+and respects account, source, status, history and text filters. Relative labels
+are estimated using the stored time of the source observation, not the current
+page refresh; unrecognized dates appear last in both directions. Calendar dates
+remain day precision, month/year labels use approximate durations, and original
+Published labels are unchanged. This control does not alter alert delivery order.
 The app cannot guarantee being the first observer of a newly published job.
 
 Search intervals are 30–3600 seconds, default 60. Requests to each source have a

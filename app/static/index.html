@@ -152,6 +152,12 @@
                   France Travail (Pôle emploi)
                 </option>
               </select>
+              <label class="sr-only" for="publication-sort">Sort offers by date</label>
+              <select id="publication-sort">
+                <option value="published_desc">Published: newest first ↓</option>
+                <option value="published_asc">Published: oldest first ↑</option>
+                <option value="discovered_desc">Found: newest first</option>
+              </select>
             </div>
           </div>
           <div
@@ -170,7 +176,9 @@
           <p class="footnote">
             The first scan sends your initial matches. Later scans alert only on
             new listings. Publication times are shown as reported by each
-            platform.
+            platform. Publication sorting is approximate for relative/day-only
+            dates; unknown dates appear last. Relative labels refer to the last
+            source check.
           </p>
         </section>
         <section class="page" id="page-searches">

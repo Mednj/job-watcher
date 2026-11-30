@@ -8,6 +8,7 @@ from pathlib import Path
 
 from app.auth import hash_password, session_hash, verify_password
 from app.models import Job, SearchInput, normalize
+from app.publication import publication_sort_time
 
 
 class Store:
@@ -35,6 +36,9 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.create_function("normalize_company", 1, normalize, deterministic=True)
+        self.db.create_function(
+            "publication_sort_time", 2, publication_sort_time, deterministic=True
+        )
         self.db.create_function(
             "matches_internship_search", 2, self._matches_internship_search, deterministic=True
         )
@@ -605,8 +609,18 @@ class Store:
         return data
 
     def jobs(
-        self, limit=100, source=None, status=None, query=None, user_id=1, include_unmatched=False
+        self, limit=100, source=None, status=None, query=None, user_id=1, include_unmatched=False,
+        sort="discovered_desc",
     ):
+        orders = {
+            "discovered_desc": "state.detected_at DESC,jobs.key",
+            "published_desc": "publication_sort_at IS NULL,publication_sort_at DESC,"
+                              "state.detected_at DESC,jobs.key",
+            "published_asc": "publication_sort_at IS NULL,publication_sort_at ASC,"
+                             "state.detected_at DESC,jobs.key",
+        }
+        if sort not in orders:
+            raise ValueError("Unsupported job sort order")
         clauses, params = (
             [
                 "NOT EXISTS (SELECT 1 FROM user_bans b WHERE b.user_id=? "
@@ -633,6 +647,7 @@ class Store:
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         rows = self.db.execute(
             "SELECT jobs.key,jobs.source,jobs.payload,state.detected_at AS first_seen,"
+            "publication_sort_time(jobs.payload,jobs.last_seen) AS publication_sort_at,"
             "state.last_seen,"
             "state.status,state.attempts,state.next_attempt,state.sent_at,state.delivery_ms,"
             "state.error,state.applied,EXISTS(SELECT 1 FROM application_tracking t "
@@ -640,7 +655,7 @@ class Store:
             "FROM jobs "
             "JOIN user_job_state state ON state.job_key=jobs.key"
             + where
-            + " AND state.user_id=? ORDER BY state.detected_at DESC,jobs.key LIMIT ?",
+            + " AND state.user_id=? ORDER BY " + orders[sort] + " LIMIT ?",
             [*params, user_id, limit],
         )
         result = [self.decode_job(row) for row in rows]
