@@ -136,23 +136,26 @@ def test_all_history_requests_retained_unmatched_offers(page):
     assert any("include_unmatched=true" in url for url in requested)
 
 
-def test_polytech_can_be_saved_edited_and_filtered(page):
+@pytest.mark.parametrize(
+    "source,label", [("polytech", "Career Polytech"), ("quirecrute", "QuiRecrute")]
+)
+def test_public_source_can_be_saved_edited_and_filtered(page, source, label):
     page.get_by_role("button", name="＋ New search", exact=True).first.click()
-    page.locator("#search-name").fill("Polytech search")
+    page.locator("#search-name").fill(f"{label} search")
     page.locator("#search-keywords").fill("cloud")
     page.locator("#search-linkedin").uncheck()
     page.locator("#search-hellowork").uncheck()
-    page.get_by_label("Career Polytech", exact=True).check()
+    page.get_by_label(label, exact=True).check()
     page.locator("#search-enabled").uncheck()
     page.get_by_role("button", name="Save search", exact=True).click()
     page.get_by_role("button", name="Saved searches").click()
-    page.get_by_role("heading", name="Polytech search", exact=True).wait_for()
+    page.get_by_role("heading", name=f"{label} search", exact=True).wait_for()
     page.get_by_role("button", name="Edit", exact=True).click()
-    assert page.locator("#search-polytech").is_checked()
+    assert page.locator(f"#search-{source}").is_checked()
     page.get_by_role("button", name="Cancel", exact=True).click()
     page.get_by_role("button", name="Opportunity radar").click()
-    page.locator("#source-filter").select_option("polytech")
-    assert page.locator("#source-filter").input_value() == "polytech"
+    page.locator("#source-filter").select_option(source)
+    assert page.locator("#source-filter").input_value() == source
 
 
 def test_light_mode_is_saved_and_keeps_mobile_layout(page):

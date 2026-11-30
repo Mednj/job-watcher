@@ -191,6 +191,17 @@ to run headless tests without downloading Chromium.
 
 ## Multiple websites per search
 
+QuiRecrute (`https://quirecrute.fr/`) uses public title-keyword search and native
+contract filters. Automated access requires permission under its published terms;
+the owner confirmed permission for this installation. It reads the first page
+(currently 20 ranked results), so offers outside that window may be missed.
+Its underlying sources are refreshed nightly; polling faster does not make those
+upstream updates instantaneous. Contracts may be inferred by QuiRecrute; the app
+also checks contract labels and applies its strict Stage/seniority rules locally.
+City matching is local text matching, not a radius search. Experience filtering
+is unsupported and reports an error. Access challenges and malformed cards are
+errors, not empty successes. Existing searches opt in by selecting QuiRecrute.
+
 Career Polytech (`https://career.polytech.network/`) is available as a separate
 source. It uses the site's public offer-list endpoint, with France and native
 Stage, Alternance, CDI or CDD filters, and reads the first 12 results per check.

@@ -17,6 +17,7 @@ Source = Literal[
     "wttj",
     "francetravail",
     "polytech",
+    "quirecrute",
 ]
 SOURCES = (
     "linkedin",
@@ -29,6 +30,7 @@ SOURCES = (
     "wttj",
     "francetravail",
     "polytech",
+    "quirecrute",
 )
 
 
@@ -175,7 +177,7 @@ class Job:
                 re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", title) for term in terms
             )
         if (
-            self.source in ("hellowork", "wttj", "francetravail", "polytech")
+            self.source in ("hellowork", "wttj", "francetravail", "polytech", "quirecrute")
             and search.contract not in ("any", "Stage")
         ):
             matched = matched and normalize(self.contract) == normalize(search.contract)

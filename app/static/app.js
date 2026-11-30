@@ -37,6 +37,7 @@ const sourceNames = {
   wttj: "Welcome to the Jungle",
   francetravail: "France Travail (Pôle emploi)",
   polytech: "Career Polytech",
+  quirecrute: "QuiRecrute",
 };
 const sources = Object.keys(sourceNames);
 const sourceName = (source) => sourceNames[source] || source;
@@ -216,7 +217,7 @@ function renderJobs() {
     .map((job) => {
       const badge = badges[job.status] || ["Unknown", "idle"];
       const safeUrl =
-        /^https:\/\/(www\.linkedin\.com|www\.hellowork\.com|www\.welcometothejungle\.com|candidat\.francetravail\.fr|www\.jobteaser\.com|career\.polytech\.network)\//.test(
+        /^https:\/\/(www\.linkedin\.com|www\.hellowork\.com|www\.welcometothejungle\.com|candidat\.francetravail\.fr|www\.jobteaser\.com|career\.polytech\.network|quirecrute\.fr)\//.test(
           job.url,
         )
           ? job.url
