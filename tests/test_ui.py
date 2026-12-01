@@ -140,6 +140,8 @@ def test_publication_sort_controls_order_and_preserves_filters_on_mobile(page):
     from playwright.sync_api import expect
 
     requested = []
+    held = []
+    hold_next = [False]
     base = {
         "source": "linkedin", "company": "Example", "location": "Paris",
         "contract": "Stage", "status": "sent", "first_seen": time.time(),
@@ -151,17 +153,27 @@ def test_publication_sort_controls_order_and_preserves_filters_on_mobile(page):
 
     def jobs(route):
         requested.append(route.request.url)
+        if hold_next[0]:
+            hold_next[0] = False
+            held.append(route)
+            return
         order = [older, newer, unknown] if "sort=published_asc" in route.request.url else [
             newer, older, unknown
         ]
         route.fulfill(json=order)
 
     page.route("**/api/jobs?*", jobs)
+    # A filter change must not depend on the periodic refresh rescuing it.
+    page.add_init_script("window.setInterval = () => 0")
     page.reload()
     expect(page.locator("#jobs h3 a")).to_have_text(["New Cloud", "Old Cloud", "Unknown Cloud"])
-    page.locator("#source-filter").select_option("linkedin")
+    hold_next[0] = True
+    with page.expect_request(lambda request: "source=linkedin" in request.url):
+        page.locator("#source-filter").select_option("linkedin")
     page.get_by_role("button", name="Alerted", exact=True).click()
     page.get_by_label("Sort offers by date").select_option("published_asc")
+    assert len(held) == 1
+    held[0].fulfill(json=[newer, older, unknown])
     expect(page.locator("#jobs h3 a")).to_have_text(["Old Cloud", "New Cloud", "Unknown Cloud"])
     assert any("sort=published_asc" in u and "source=linkedin" in u and "status=sent" in u
                for u in requested)

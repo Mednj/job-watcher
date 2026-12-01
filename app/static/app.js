@@ -6,6 +6,7 @@ const state = {
   token: sessionStorage.getItem("jw-token") || "",
   user: null,
   refreshing: false,
+  refreshPending: false,
 };
 const themePreferenceKey = "jw-theme";
 function setTheme(theme) {
@@ -256,7 +257,10 @@ function renderSearches() {
       );
 }
 async function refresh() {
-  if (state.refreshing) return;
+  if (state.refreshing) {
+    state.refreshPending = true;
+    return;
+  }
   state.refreshing = true;
   try {
     const params = new URLSearchParams({ limit: "100" });
@@ -282,6 +286,10 @@ async function refresh() {
     $("worker-dot").classList.add("error");
   } finally {
     state.refreshing = false;
+    if (state.refreshPending) {
+      state.refreshPending = false;
+      void refresh();
+    }
   }
 }
 function searchDialog(search = null) {
