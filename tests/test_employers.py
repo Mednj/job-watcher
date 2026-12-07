@@ -231,6 +231,14 @@ def test_untrusted_job_urls_and_partial_windows_fail():
     assert parse_json_board("amazon", {"hits": 0, "jobs": []}) == []
 
 
+def test_explicit_error_inside_http_success_is_not_an_empty_success():
+    payload = {"status": 200, "error": {"message": "", "body": ""}, "data": {"positions": []}}
+    assert parse_json_board("slb", payload) == []
+    payload["error"]["message"] = "Search unavailable"
+    with pytest.raises(SourceError):
+        parse_json_board("slb", payload)
+
+
 async def test_workday_discovers_tenant_specific_country_facet_and_rechecks_errors(monkeypatch):
     async def no_wait(_):
         pass
