@@ -52,6 +52,19 @@ The app does not poll `getUpdates` or register a webhook.
   classification. A selected contract is added to the search keywords. The alert
   shows **Not listed** for contract information instead of inventing a contract.
   LinkedIn experience filters use its own entry/experienced categories.
+- Stage searches also require local internship evidence on every source: an
+  internship contract label, or an explicit Stage/Stagiaire/Intern/Internship/PFE
+  title when the contract is unknown. Known other contracts and explicit senior,
+  lead, principal, staff, confirmé or expérimenté titles are rejected. This is a
+  conservative title/metadata check, not full-description classification; offers
+  with insufficient evidence can be missed. Other contract searches are unchanged.
+  Queued offers are rechecked against the owning account's linked searches;
+  mismatches confined to Stage searches become Previously skipped. Those offers
+  are hidden from the normal radar but remain stored and can be reviewed under
+  Previously skipped. Applied/tracked offers stay accessible. A broader linked
+  search in the same account can still qualify an offer; another account cannot.
+  All history shows retained offers, including older deliveries that no longer
+  match the current internship criteria, without overriding company bans.
 - `IT` maps to `informatique` on HelloWork and a broader OR query (informatique,
   IT, cloud, DevOps, data, software, cybersécurité) on LinkedIn. Other keyword
   text is sent to each site's search engine. The returned titles must contain
@@ -89,6 +102,13 @@ wait and drain after the user's bot and chat are configured.
 Publication dates have limited precision: LinkedIn returns a calendar date and
 relative label; HelloWork cards expose a relative label. Those labels are
 displayed as reported. They are not precise publication-to-detection latency.
+The radar defaults to Published: newest first and also offers oldest first and
+the previous discovery-date ordering. Sorting happens before the result limit
+and respects account, source, status, history and text filters. Relative labels
+are estimated using the stored time of the source observation, not the current
+page refresh; unrecognized dates appear last in both directions. Calendar dates
+remain day precision, month/year labels use approximate durations, and original
+Published labels are unchanged. This control does not alter alert delivery order.
 The app cannot guarantee being the first observer of a newly published job.
 
 Search intervals are 30–3600 seconds, default 60. Requests to each source have a
@@ -178,6 +198,17 @@ to run headless tests without downloading Chromium.
 
 ## Multiple websites per search
 
+QuiRecrute (`https://quirecrute.fr/`) uses public title-keyword search and native
+contract filters. Automated access requires permission under its published terms;
+the owner confirmed permission for this installation. It reads the first page
+(currently 20 ranked results), so offers outside that window may be missed.
+Its underlying sources are refreshed nightly; polling faster does not make those
+upstream updates instantaneous. Contracts may be inferred by QuiRecrute; the app
+also checks contract labels and applies its strict Stage/seniority rules locally.
+City matching is local text matching, not a radius search. Experience filtering
+is unsupported and reports an error. Access challenges and malformed cards are
+errors, not empty successes. Existing searches opt in by selecting QuiRecrute.
+
 Career Polytech (`https://career.polytech.network/`) is available as a separate
 source. It uses the site's public offer-list endpoint, with France and native
 Stage, Alternance, CDI or CDD filters, and reads the first 12 results per check.
@@ -198,6 +229,19 @@ original sources until edited.
 
 The API accepts a list of selected sources. The legacy `source` field still
 works for single-platform clients. Empty source lists are rejected.
+
+### Company career sites
+
+Expand **Company career sites** in the search editor, find a company by name,
+and select individual employers. The selected count stays visible when collapsed.
+New employer sources are opt-in: existing searches are unchanged, and new searches
+leave employers unchecked. Editing retains all selections even when the list is
+collapsed or filtered. Connection cards also sit inside a collapsed, scrollable
+company section. The radar's source filter groups employers separately.
+
+See [employer coverage and limits](EMPLOYERS.md) for all 28 companies, board
+formats, result windows, and access restrictions. France, title keywords,
+exclusions, contract checks and the strict Stage/seniority rule still apply.
 
 ### Expanded platform coverage
 

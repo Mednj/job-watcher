@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.employer_catalog import EMPLOYERS
+
 Source = Literal[
     "linkedin",
     "hellowork",
@@ -17,6 +19,35 @@ Source = Literal[
     "wttj",
     "francetravail",
     "polytech",
+    "quirecrute",
+    "amazon",
+    "worldline",
+    "deezer",
+    "ubisoft",
+    "sanofi",
+    "bcg",
+    "schneider",
+    "airbus",
+    "alstom",
+    "apple",
+    "hp",
+    "pwc",
+    "kyndryl",
+    "microsoft",
+    "technipfmc",
+    "stryker",
+    "ey",
+    "slb",
+    "lilly",
+    "iqvia",
+    "adobe",
+    "siemens",
+    "google",
+    "salesforce",
+    "datadog",
+    "backmarket",
+    "qonto",
+    "wavestone",
 ]
 SOURCES = (
     "linkedin",
@@ -29,6 +60,8 @@ SOURCES = (
     "wttj",
     "francetravail",
     "polytech",
+    "quirecrute",
+    *EMPLOYERS,
 )
 
 
@@ -106,6 +139,28 @@ class Job:
         if any(normalize(keyword) in text for keyword in search.exclude_keywords):
             return False
         title = normalize(self.title)
+        if search.contract == "Stage":
+            contract = normalize(self.contract)
+            internship_label = contract in ("stage", "internship", "intern", "traineeship")
+            unknown_contract = contract in ("", "not listed", "unknown", "non renseigne")
+            internship_title = re.search(
+                r"(?<!\w)(?:stage|stagiaire|internship|intern|pfe)(?!\w)", title
+            )
+            senior_title = re.search(
+                r"(?<!\w)(?:senior|sr\.?|lead|principal|staff|confirme|experimente)(?!\w)",
+                title,
+            )
+            other_contract_title = re.search(
+                r"(?<!\w)(?:cdi|cdd|freelance|contractor|alternance|apprenticeship)(?!\w)",
+                title,
+            )
+            # Guest search results can ignore the requested contract. Unknown
+            # contracts need explicit internship evidence; contradictory labels fail closed.
+            if senior_title or not (
+                internship_label
+                or (unknown_contract and internship_title and not other_contract_title)
+            ):
+                return False
         keyword = normalize(search.keywords)
         if keyword == "it":
             terms = (
@@ -153,9 +208,9 @@ class Job:
                 re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", title) for term in terms
             )
         if (
-            self.source in ("hellowork", "wttj", "francetravail", "polytech")
-            and search.contract != "any"
-        ):
+            self.source in ("hellowork", "wttj", "francetravail", "polytech", "quirecrute")
+            or self.source in EMPLOYERS
+        ) and search.contract not in ("any", "Stage"):
             matched = matched and normalize(self.contract) == normalize(search.contract)
         return bool(matched)
 
