@@ -123,23 +123,84 @@ def test_mobile_and_telegram_setup(page):
     page.get_by_role("button", name="Cancel", exact=True).click()
 
 
-def test_polytech_can_be_saved_edited_and_filtered(page):
+def test_all_history_requests_retained_unmatched_offers(page):
+    requested = []
+
+    def jobs(route):
+        requested.append(route.request.url)
+        route.fulfill(json=[])
+
+    page.route("**/api/jobs?*", jobs)
+    with page.expect_response(lambda response: "include_unmatched=true" in response.url):
+        page.get_by_role("button", name="All history", exact=True).click()
+    assert any("include_unmatched=true" in url for url in requested)
+
+
+def test_publication_sort_controls_order_and_preserves_filters_on_mobile(page):
+    from playwright.sync_api import expect
+
+    requested = []
+    held = []
+    hold_next = [False]
+    base = {
+        "source": "linkedin", "company": "Example", "location": "Paris",
+        "contract": "Stage", "status": "sent", "first_seen": time.time(),
+        "url": "https://www.linkedin.com/jobs/view/123/", "applied": False,
+    }
+    newer = {**base, "key": "linkedin:new", "title": "New Cloud", "published_label": "il y a 2 h"}
+    older = {**base, "key": "linkedin:old", "title": "Old Cloud", "published_label": "il y a 3 j"}
+    unknown = {**base, "key": "linkedin:unknown", "title": "Unknown Cloud", "published_label": ""}
+
+    def jobs(route):
+        requested.append(route.request.url)
+        if hold_next[0]:
+            hold_next[0] = False
+            held.append(route)
+            return
+        order = [older, newer, unknown] if "sort=published_asc" in route.request.url else [
+            newer, older, unknown
+        ]
+        route.fulfill(json=order)
+
+    page.route("**/api/jobs?*", jobs)
+    # A filter change must not depend on the periodic refresh rescuing it.
+    page.add_init_script("window.setInterval = () => 0")
+    page.reload()
+    expect(page.locator("#jobs h3 a")).to_have_text(["New Cloud", "Old Cloud", "Unknown Cloud"])
+    hold_next[0] = True
+    with page.expect_request(lambda request: "source=linkedin" in request.url):
+        page.locator("#source-filter").select_option("linkedin")
+    page.get_by_role("button", name="Alerted", exact=True).click()
+    page.get_by_label("Sort offers by date").select_option("published_asc")
+    assert len(held) == 1
+    held[0].fulfill(json=[newer, older, unknown])
+    expect(page.locator("#jobs h3 a")).to_have_text(["Old Cloud", "New Cloud", "Unknown Cloud"])
+    assert any("sort=published_asc" in u and "source=linkedin" in u and "status=sent" in u
+               for u in requested)
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+@pytest.mark.parametrize(
+    "source,label", [("polytech", "Career Polytech"), ("quirecrute", "QuiRecrute")]
+)
+def test_public_source_can_be_saved_edited_and_filtered(page, source, label):
     page.get_by_role("button", name="＋ New search", exact=True).first.click()
-    page.locator("#search-name").fill("Polytech search")
+    page.locator("#search-name").fill(f"{label} search")
     page.locator("#search-keywords").fill("cloud")
     page.locator("#search-linkedin").uncheck()
     page.locator("#search-hellowork").uncheck()
-    page.get_by_label("Career Polytech", exact=True).check()
+    page.get_by_label(label, exact=True).check()
     page.locator("#search-enabled").uncheck()
     page.get_by_role("button", name="Save search", exact=True).click()
     page.get_by_role("button", name="Saved searches").click()
-    page.get_by_role("heading", name="Polytech search", exact=True).wait_for()
+    page.get_by_role("heading", name=f"{label} search", exact=True).wait_for()
     page.get_by_role("button", name="Edit", exact=True).click()
-    assert page.locator("#search-polytech").is_checked()
+    assert page.locator(f"#search-{source}").is_checked()
     page.get_by_role("button", name="Cancel", exact=True).click()
     page.get_by_role("button", name="Opportunity radar").click()
-    page.locator("#source-filter").select_option("polytech")
-    assert page.locator("#source-filter").input_value() == "polytech"
+    page.locator("#source-filter").select_option(source)
+    assert page.locator("#source-filter").input_value() == source
 
 
 def test_light_mode_is_saved_and_keeps_mobile_layout(page):
@@ -501,3 +562,43 @@ def test_tracking_prompt_only_after_successful_application_save(page):
     assert page.locator("#application-dialog").is_visible()
     assert not page.locator("#tracking-prompt").is_visible()
     page.get_by_role("button", name="Decide later", exact=True).click()
+
+
+def test_employer_picker_is_collapsible_searchable_and_preserves_saved_choices_on_mobile(page):
+    from playwright.sync_api import expect
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_role("button", name="＋ New search", exact=True).first.click()
+    picker = page.locator("#employer-picker")
+    expect(picker).not_to_have_attribute("open", "")
+    expect(page.locator("#employer-selected-count")).to_have_text("0 selected")
+    expect(page.locator("#employer-options input:checked")).to_have_count(0)
+    picker.locator("summary").click()
+    expect(page.locator("#employer-options input")).to_have_count(28)
+    page.locator("#employer-query").fill("amazon")
+    expect(page.locator("#employer-options label:visible")).to_have_count(1)
+    page.locator("#search-amazon").check()
+    page.locator("#employer-query").fill("schneider")
+    page.locator("#search-schneider").check()
+    expect(page.locator("#employer-selected-count")).to_have_text("2 selected")
+    picker.locator("summary").click()
+    page.locator("#search-name").fill("Selected employers")
+    page.locator("#search-keywords").fill("cloud")
+    page.locator("#search-enabled").uncheck()
+    page.locator("#save-search").click()
+    expect(page.locator("#search-dialog")).not_to_be_visible()
+    page.locator('[data-page="searches"]').click()
+    card = page.locator(".search-card").filter(has_text="Selected employers")
+    card.get_by_role("button", name="Edit", exact=True).click()
+    expect(page.locator("#employer-selected-count")).to_have_text("2 selected")
+    expect(picker).not_to_have_attribute("open", "")
+    picker.locator("summary").click()
+    expect(page.locator("#search-amazon")).to_be_checked()
+    expect(page.locator("#search-schneider")).to_be_checked()
+    expect(page.locator("#search-google")).not_to_be_checked()
+    expect(page.locator("#employer-options label:visible")).to_have_count(28)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    # The same allowlist protects employer links in the radar and application tracker.
+    assert page.evaluate("safeJobUrl('https://www.amazon.jobs/en/jobs/123/cloud')") != "#"
+    assert page.evaluate("safeJobUrl('https://www.amazon.jobs.evil.example/123')") == "#"
+    assert page.evaluate("trackingUrl('javascript:alert(1)')") == "#"
