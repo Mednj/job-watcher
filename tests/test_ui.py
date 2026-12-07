@@ -562,3 +562,43 @@ def test_tracking_prompt_only_after_successful_application_save(page):
     assert page.locator("#application-dialog").is_visible()
     assert not page.locator("#tracking-prompt").is_visible()
     page.get_by_role("button", name="Decide later", exact=True).click()
+
+
+def test_employer_picker_is_collapsible_searchable_and_preserves_saved_choices_on_mobile(page):
+    from playwright.sync_api import expect
+
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_role("button", name="＋ New search", exact=True).first.click()
+    picker = page.locator("#employer-picker")
+    expect(picker).not_to_have_attribute("open", "")
+    expect(page.locator("#employer-selected-count")).to_have_text("0 selected")
+    expect(page.locator("#employer-options input:checked")).to_have_count(0)
+    picker.locator("summary").click()
+    expect(page.locator("#employer-options input")).to_have_count(28)
+    page.locator("#employer-query").fill("amazon")
+    expect(page.locator("#employer-options label:visible")).to_have_count(1)
+    page.locator("#search-amazon").check()
+    page.locator("#employer-query").fill("schneider")
+    page.locator("#search-schneider").check()
+    expect(page.locator("#employer-selected-count")).to_have_text("2 selected")
+    picker.locator("summary").click()
+    page.locator("#search-name").fill("Selected employers")
+    page.locator("#search-keywords").fill("cloud")
+    page.locator("#search-enabled").uncheck()
+    page.locator("#save-search").click()
+    expect(page.locator("#search-dialog")).not_to_be_visible()
+    page.locator('[data-page="searches"]').click()
+    card = page.locator(".search-card").filter(has_text="Selected employers")
+    card.get_by_role("button", name="Edit", exact=True).click()
+    expect(page.locator("#employer-selected-count")).to_have_text("2 selected")
+    expect(picker).not_to_have_attribute("open", "")
+    picker.locator("summary").click()
+    expect(page.locator("#search-amazon")).to_be_checked()
+    expect(page.locator("#search-schneider")).to_be_checked()
+    expect(page.locator("#search-google")).not_to_be_checked()
+    expect(page.locator("#employer-options label:visible")).to_have_count(28)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    # The same allowlist protects employer links in the radar and application tracker.
+    assert page.evaluate("safeJobUrl('https://www.amazon.jobs/en/jobs/123/cloud')") != "#"
+    assert page.evaluate("safeJobUrl('https://www.amazon.jobs.evil.example/123')") == "#"
+    assert page.evaluate("trackingUrl('javascript:alert(1)')") == "#"

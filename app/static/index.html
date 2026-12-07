@@ -6,6 +6,7 @@
     <meta name="theme-color" content="#10161b" />
     <title>Job Watcher · Your next move</title>
     <link rel="stylesheet" href="/static/style.css" />
+    <!-- employer-catalog -->
     <script src="/static/app.js" defer></script>
     <script src="/static/tracking.js" defer></script>
   </head>
@@ -107,6 +108,10 @@
             <span class="muted">A clear view of what’s running</span>
           </div>
           <div class="connections" id="connections"></div>
+          <details class="employer-panel" id="employer-connections-panel">
+            <summary>Company career sites <span id="employer-active-count" class="count">0 active</span></summary>
+            <div class="connections employer-connections" id="employer-connections"></div>
+          </details>
           <div id="telegram-banner" class="banner">
             <span>↗</span>
             <div>
@@ -457,6 +462,13 @@
             <label class="checkbox-row"
               ><input type="checkbox" id="search-quirecrute" />QuiRecrute</label
             >
+            <details class="employer-panel" id="employer-picker">
+              <summary>Company career sites <span id="employer-selected-count">0 selected</span></summary>
+              <p class="field-help">Choose individual employers. France and your search criteria still apply. Some sites may restrict access.</p>
+              <label class="sr-only" for="employer-query">Find a company</label>
+              <input type="search" id="employer-query" placeholder="Find a company…" />
+              <div id="employer-options" class="employer-options"></div>
+            </details>
             <p class="muted">
               New sources inspect a limited result window. Five platforms
               currently require an approved integration; selecting them reports
