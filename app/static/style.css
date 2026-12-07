@@ -629,6 +629,9 @@ h3 {
 }
 .feed-tools {
   display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  max-width: 100%;
   gap: 9px;
 }
 .feed-tools input {
@@ -638,6 +641,7 @@ h3 {
 .feed-tools select {
   font-size: 10px;
   padding: 10px 11px;
+  max-width: 100%;
 }
 .feed-tabs {
   display: flex;
@@ -802,6 +806,8 @@ footer > span:first-child {
 }
 .search-card-head > div:nth-child(2) {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .search-card h3 {
   font-size: 15px;
@@ -1159,8 +1165,8 @@ pre {
     width: 100%;
   }
   .feed-tools input {
-    flex: 1;
-    width: 0;
+    flex: 1 1 100%;
+    width: 100%;
   }
   .feed-tabs {
     gap: 20px;
@@ -1323,3 +1329,23 @@ pre {
 :root[data-theme="light"] .job.applied .source-logo { background: #e6ecee; color: #697981; }
 :root[data-theme="light"] .application-status { color: #496057; }
 :root[data-theme="light"] .application-status > span[aria-hidden] { color: #84949a; }
+
+.employer-panel {
+  margin: 14px 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  padding: 12px;
+  min-width: 0;
+}
+.employer-panel > summary { cursor: pointer; font-weight: 600; }
+.employer-panel > summary span { font-weight: 400; margin-left: 8px; }
+.employer-options {
+  max-height: 220px;
+  overflow-y: auto;
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 6px;
+}
+.employer-options [hidden] { display: none; }
+.employer-connections { max-height: 320px; overflow-y: auto; margin-top: 12px; }

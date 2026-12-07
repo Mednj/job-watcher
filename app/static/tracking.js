@@ -15,12 +15,7 @@ const trackingState = {
   generation: 0,
 };
 const applicationLabel = (value) => applicationStatuses[value] || value;
-const trackingUrl = (value) =>
-  /^https:\/\/(www\.linkedin\.com|www\.hellowork\.com|www\.welcometothejungle\.com|candidat\.francetravail\.fr|www\.jobteaser\.com|career\.polytech\.network)\//.test(
-    value,
-  )
-    ? value
-    : "#";
+const trackingUrl = safeJobUrl;
 const calendarDate = (value) =>
   value ? new Date(`${value}T12:00:00`).toLocaleDateString() : "Date not set";
 const localToday = () => {
