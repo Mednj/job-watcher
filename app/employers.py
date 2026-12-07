@@ -98,6 +98,13 @@ def rows(payload, key):
 def parse_json_board(source, payload):
     board = EMPLOYERS[source]
     kind, result = board["kind"], []
+    if not isinstance(payload, dict):
+        raise SourceError("Employer search response changed")
+    error = payload.get("error")
+    if (any(error.values()) if isinstance(error, dict) else error) or payload.get(
+        "success"
+    ) is False:
+        raise SourceError("Employer search failed")
     if kind == "eightfold":
         if payload.get("status") != 200 or not isinstance(payload.get("data"), dict):
             raise SourceError("Employer search failed")
