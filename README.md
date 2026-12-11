@@ -6,6 +6,25 @@ private accounts and searches, a persistent alert queue, and per-source health
 reporting. It is a personal monitoring tool; it cannot guarantee that it sees a
 job before another candidate or captures every listing on a site.
 
+<p>
+  <a href="https://job-watcher.yndevs.com/"><img src="https://img.shields.io/badge/Live_app-job--watcher.yndevs.com-16a34a?style=for-the-badge" alt="Live app"/></a>
+</p>
+
+**Live app:** [job-watcher.yndevs.com](https://job-watcher.yndevs.com/) (create an account from the sign-in screen).
+
+![Job Watcher dashboard](docs/images/dashboard.webp)
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/opportunities.webp" alt="Opportunities view"/></td>
+    <td width="50%"><img src="docs/images/telegram.webp" alt="Telegram alerts"/></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Opportunities</sub></td>
+    <td align="center"><sub>Telegram alerts</sub></td>
+  </tr>
+</table>
+
 ## Current capabilities
 
 - **Separate accounts:** users register and sign in. Searches, job history,
@@ -88,3 +107,4 @@ not send real alerts. Browser UI tests are opt-in; see the running guide.
 Changes pushed to `main` run CI, build the Docker images, and deploy to the
 configured home server. Deployment prerequisites and recovery steps are in
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
+ 
