@@ -166,7 +166,9 @@ def test_publication_sort_controls_order_and_preserves_filters_on_mobile(page):
     # A filter change must not depend on the periodic refresh rescuing it.
     page.add_init_script("window.setInterval = () => 0")
     page.reload()
+    expect(page.locator("#publication-sort")).to_have_value("discovered_desc")
     expect(page.locator("#jobs h3 a")).to_have_text(["New Cloud", "Old Cloud", "Unknown Cloud"])
+    assert any("sort=discovered_desc" in url for url in requested)
     hold_next[0] = True
     with page.expect_request(lambda request: "source=linkedin" in request.url):
         page.locator("#source-filter").select_option("linkedin")

@@ -102,8 +102,8 @@ wait and drain after the user's bot and chat are configured.
 Publication dates have limited precision: LinkedIn returns a calendar date and
 relative label; HelloWork cards expose a relative label. Those labels are
 displayed as reported. They are not precise publication-to-detection latency.
-The radar defaults to Published: newest first and also offers oldest first and
-the previous discovery-date ordering. Sorting happens before the result limit
+The radar defaults to Found: newest first, matching discovery-based notifications.
+Published: newest first and Published: oldest first remain available. Sorting happens before the result limit
 and respects account, source, status, history and text filters. Relative labels
 are estimated using the stored time of the source observation, not the current
 page refresh; unrecognized dates appear last in both directions. Calendar dates
