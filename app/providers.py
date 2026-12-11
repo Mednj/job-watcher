@@ -6,6 +6,7 @@ from urllib.parse import urlencode
 import httpx
 from bs4 import BeautifulSoup
 
+from app.employer_catalog import EMPLOYERS
 from app.locations import is_french_location
 from app.models import Job, SearchInput, normalize
 from app.sources import SourceError
@@ -100,6 +101,10 @@ def parse_francetravail(html):
 
 
 async def fetch_extended(client, search: SearchInput):
+    if search.source in EMPLOYERS:
+        from app.employers import fetch_employer
+
+        return await fetch_employer(client, search)
     if search.source == "quirecrute":
         from app.quirecrute import fetch_quirecrute
 

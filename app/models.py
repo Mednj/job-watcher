@@ -6,6 +6,8 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.employer_catalog import EMPLOYERS
+
 Source = Literal[
     "linkedin",
     "hellowork",
@@ -18,6 +20,34 @@ Source = Literal[
     "francetravail",
     "polytech",
     "quirecrute",
+    "amazon",
+    "worldline",
+    "deezer",
+    "ubisoft",
+    "sanofi",
+    "bcg",
+    "schneider",
+    "airbus",
+    "alstom",
+    "apple",
+    "hp",
+    "pwc",
+    "kyndryl",
+    "microsoft",
+    "technipfmc",
+    "stryker",
+    "ey",
+    "slb",
+    "lilly",
+    "iqvia",
+    "adobe",
+    "siemens",
+    "google",
+    "salesforce",
+    "datadog",
+    "backmarket",
+    "qonto",
+    "wavestone",
 ]
 SOURCES = (
     "linkedin",
@@ -31,6 +61,7 @@ SOURCES = (
     "francetravail",
     "polytech",
     "quirecrute",
+    *EMPLOYERS,
 )
 
 
@@ -178,8 +209,8 @@ class Job:
             )
         if (
             self.source in ("hellowork", "wttj", "francetravail", "polytech", "quirecrute")
-            and search.contract not in ("any", "Stage")
-        ):
+            or self.source in EMPLOYERS
+        ) and search.contract not in ("any", "Stage"):
             matched = matched and normalize(self.contract) == normalize(search.contract)
         return bool(matched)
 

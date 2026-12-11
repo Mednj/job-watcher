@@ -1,4 +1,5 @@
 import hashlib
+import json
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -12,6 +13,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings
+from app.employer_catalog import EMPLOYERS
 from app.models import (
     SOURCES,
     ApplicationStatus,
@@ -66,6 +68,15 @@ def create_app(settings: Settings | None = None, run_monitor=True):
     auth_attempts = {}
     # Content hashes bypass stale CDN/browser assets without manual version bumps.
     dashboard_html = (STATIC / "index.html").read_text(encoding="utf-8")
+    catalog = {
+        key: {"name": value["name"], "host": value["host"]} for key, value in EMPLOYERS.items()
+    }
+    dashboard_html = dashboard_html.replace(
+        "<!-- employer-catalog -->",
+        '<script id="employer-catalog" type="application/json">'
+        + json.dumps(catalog)
+        + "</script>",
+    )
     for asset in ("app.js", "tracking.js", "style.css"):
         digest = hashlib.sha256((STATIC / asset).read_bytes()).hexdigest()[:12]
         dashboard_html = dashboard_html.replace(

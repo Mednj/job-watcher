@@ -27,6 +27,8 @@ const esc = (value) =>
         c
       ],
   );
+const employerCatalog = JSON.parse($("employer-catalog").textContent);
+const employerSources = Object.keys(employerCatalog);
 const sourceNames = {
   linkedin: "LinkedIn",
   hellowork: "HelloWork",
@@ -39,8 +41,40 @@ const sourceNames = {
   francetravail: "France Travail (Pôle emploi)",
   polytech: "Career Polytech",
   quirecrute: "QuiRecrute",
+  ...Object.fromEntries(employerSources.map((key) => [key, employerCatalog[key].name])),
 };
 const sources = Object.keys(sourceNames);
+$("employer-options").innerHTML = employerSources.map((key) =>
+  `<label class="checkbox-row" data-employer="${key}"><input type="checkbox" id="search-${key}" />${esc(sourceNames[key])}</label>`
+).join("");
+const employerGroup = document.createElement("optgroup");
+employerGroup.label = "Company career sites";
+for (const key of employerSources) {
+  const option = document.createElement("option");
+  option.value = key;
+  option.textContent = sourceNames[key];
+  employerGroup.append(option);
+}
+$("source-filter").append(employerGroup);
+function updateEmployerCount() {
+  const count = employerSources.filter((key) => $(`search-${key}`).checked).length;
+  $("employer-selected-count").textContent = `${count} selected`;
+}
+$("employer-query").addEventListener("input", () => {
+  const query = $("employer-query").value.trim().toLocaleLowerCase();
+  for (const key of employerSources)
+    $(`search-${key}`).closest("label").hidden = !sourceNames[key].toLocaleLowerCase().includes(query);
+});
+const safeJobUrl = (value) => {
+  try {
+    const url = new URL(value);
+    const hosts = ["www.linkedin.com", "www.hellowork.com", "www.welcometothejungle.com",
+      "candidat.francetravail.fr", "www.jobteaser.com", "career.polytech.network", "quirecrute.fr",
+      ...employerSources.map((key) => employerCatalog[key].host)];
+    return url.protocol === "https:" && !url.username && !url.password &&
+      (!url.port || url.port === "443") && hosts.includes(url.hostname) ? url.href : "#";
+  } catch { return "#"; }
+};
 const sourceName = (source) => sourceNames[source] || source;
 const logo = (source) =>
   `<span class="source-logo ${esc(source)}">${esc(sourceName(source).slice(0, 2))}</span>`;
@@ -154,8 +188,7 @@ function renderStatus() {
   $("worker-dot").classList.toggle("error", !s.monitor_running);
   $("updated").textContent =
     `UPDATED ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
-  $("connections").innerHTML = sources
-    .map((source) => {
+  const renderConnection = (source) => {
       const searches = active
           .filter((x) => x.sources.includes(source))
           .map((x) => ({
@@ -176,8 +209,10 @@ function renderStatus() {
             ? "Starting"
             : "Monitoring";
       return `<article class="connection">${logo(source)}<div><h3>${sourceName(source)}</h3><p>${searches.length} active ${searches.length === 1 ? "search" : "searches"} · ${latest ? `Last success ${esc(age(latest))}` : "Awaiting first scan"}</p>${searches.length ? pacingDescription(source) : ""}</div><span class="badge ${errors.length || cooling ? "warning" : !searches.length ? "idle" : ""}">${badge}</span></article>`;
-    })
-    .join("");
+    };
+  $("connections").innerHTML = sources.filter((key) => !employerCatalog[key]).map(renderConnection).join("");
+  $("employer-connections").innerHTML = employerSources.map(renderConnection).join("");
+  $("employer-active-count").textContent = `${employerSources.filter((key) => active.some((search) => search.sources.includes(key))).length} active`;
   $("telegram-banner").classList.toggle("hidden", s.telegram_configured);
   $("delivery-title").textContent = s.telegram_configured
     ? "Credentials configured"
@@ -217,12 +252,7 @@ function renderJobs() {
   $("jobs").innerHTML = state.jobs
     .map((job) => {
       const badge = badges[job.status] || ["Unknown", "idle"];
-      const safeUrl =
-        /^https:\/\/(www\.linkedin\.com|www\.hellowork\.com|www\.welcometothejungle\.com|candidat\.francetravail\.fr|www\.jobteaser\.com|career\.polytech\.network|quirecrute\.fr)\//.test(
-          job.url,
-        )
-          ? job.url
-          : "#";
+      const safeUrl = safeJobUrl(job.url);
       return `<article class="job${job.applied ? " applied" : ""}">${logo(job.source)}<div class="job-main"><h3><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(job.title)}</a></h3><p class="job-company">${esc(job.company)}</p><div class="job-meta"><span>⌖ ${esc(job.location)}</span><span class="job-contract">${esc(job.contract)}</span><span>${sourceName(job.source)}</span>${job.published_label ? `<span>Published ${esc(job.published_label)}</span>` : ""}</div>${job.error ? `<p class="search-error">${esc(job.error)}</p>` : ""}${job.applied ? `<button class="text-button" data-track-offer="${esc(job.key)}">${job.tracked ? "View progress" : "Track application"}</button>` : ""}</div><div class="job-right">${job.applied ? '<div class="application-status"><span>✓ Applied</span><span aria-hidden="true">·</span><button aria-label="Undo applied" data-job-undo="' + esc(job.key) + '">Undo</button></div>' : `<span class="badge ${badge[1]}">${badge[0]}</span>`}<small>Found ${esc(age(job.first_seen))}</small><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">View & apply ↗</a></div></article>`;
     })
     .join("");
@@ -248,7 +278,7 @@ function renderSearches() {
                 `<div class="search-health"><b>${sourceName(t.source)}</b> · ${!s.enabled ? "Paused" : t.error ? "Needs attention" : t.initialized ? "Watching" : "First scan pending"}<br>Last success: ${esc(date(t.last_success))} · ${t.last_count} matches · ${t.last_new} new alerts${t.last_duration_ms != null ? ` · ${(t.last_duration_ms / 1000).toFixed(2)}s scan` : ""}<br>${s.enabled ? `Next eligible check: ${esc(date(Math.max(t.next_check, state.status.sources.find((x) => x.source === t.source)?.next_request || 0)))}` : ""}${t.error ? `<p class="search-error">${esc(t.error)}</p>` : ""}${s.enabled ? pacingDescription(t.source) : ""}</div>`,
             )
             .join("");
-          return `<article class="search-card"><div class="search-card-head">${s.sources.map(logo).join("")}<div><h3>${esc(s.name)}</h3><span class="muted">${s.sources.map(sourceName).join(" + ")}</span></div><span class="badge ${s.error ? "warning" : !s.enabled ? "idle" : ""}">${!s.enabled ? "Paused" : s.error ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b>${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}</p>${health}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
+          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3>${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${s.error ? "warning" : !s.enabled ? "idle" : ""}">${!s.enabled ? "Paused" : s.error ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b>${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}</p>${health}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
         })
         .join("")
     : empty(
@@ -313,7 +343,11 @@ function searchDialog(search = null) {
   for (const source of sources)
     $(`search-${source}`).checked = search
       ? search.sources.includes(source)
-      : true;
+      : !employerCatalog[source];
+  $("employer-picker").open = false;
+  $("employer-query").value = "";
+  $("employer-query").dispatchEvent(new Event("input"));
+  updateEmployerCount();
   updateContractNote();
   $("search-dialog").showModal();
 }
@@ -380,7 +414,10 @@ document.addEventListener("click", async (event) => {
   }
 });
 for (const source of sources)
-  $(`search-${source}`).addEventListener("change", updateContractNote);
+  $(`search-${source}`).addEventListener("change", () => {
+    updateContractNote();
+    updateEmployerCount();
+  });
 $("search-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const config = {};

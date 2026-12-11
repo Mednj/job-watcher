@@ -230,6 +230,19 @@ original sources until edited.
 The API accepts a list of selected sources. The legacy `source` field still
 works for single-platform clients. Empty source lists are rejected.
 
+### Company career sites
+
+Expand **Company career sites** in the search editor, find a company by name,
+and select individual employers. The selected count stays visible when collapsed.
+New employer sources are opt-in: existing searches are unchanged, and new searches
+leave employers unchecked. Editing retains all selections even when the list is
+collapsed or filtered. Connection cards also sit inside a collapsed, scrollable
+company section. The radar's source filter groups employers separately.
+
+See [employer coverage and limits](EMPLOYERS.md) for all 28 companies, board
+formats, result windows, and access restrictions. France, title keywords,
+exclusions, contract checks and the strict Stage/seniority rule still apply.
+
 ### Expanded platform coverage
 
 One search can select LinkedIn, HelloWork, Welcome to the Jungle, France Travail
