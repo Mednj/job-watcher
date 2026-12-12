@@ -846,3 +846,27 @@ pre {
 .chip:hover {
   border-color: var(--accent);
 }
+
+/* Dialog buttons on phones: full-width stack, main action first. */
+@media (max-width: 600px) {
+  dialog {
+    padding: 22px 18px;
+    max-width: calc(100vw - 24px);
+  }
+  .dialog-actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+  .dialog-actions > button {
+    width: 100%;
+    min-height: 46px;
+    white-space: normal;
+  }
+  .dialog-actions > .primary {
+    order: -1;
+  }
+  .dialog-actions > .text-button {
+    min-height: 40px;
+  }
+}
