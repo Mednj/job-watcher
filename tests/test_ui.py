@@ -776,3 +776,34 @@ def test_guided_first_run_tracks_search_and_telegram_steps(page):
     page.route("**/api/status", configured)
     page.get_by_role("button", name="Opportunity radar").click()
     page.wait_for_function("document.getElementById('telegram-banner').classList.contains('hidden')")
+
+
+def test_french_switch_translates_interface_but_not_offers_and_layout_fits_phones(page):
+    job = {
+        "key": "linkedin:7", "source": "linkedin", "title": "Stage", "company": "Monitoring",
+        "location": "Paris", "contract": "Stage", "status": "sent", "error": None,
+        "applied": False, "url": "https://www.linkedin.com/jobs/view/7",
+        "first_seen": time.time() - 120, "published_label": "", "matched_searches": ["Paused"],
+    }
+    page.route("**/api/jobs?*", lambda route: route.fulfill(json=[job]))
+    page.reload()
+    page.locator(".job").wait_for()
+    page.get_by_role("button", name="Français").click()
+    page.get_by_role("button", name="Radar d’offres").wait_for()
+    assert page.evaluate("document.documentElement.lang") == "fr"
+    row = page.locator(".job")
+    # Offer text that happens to match interface words stays as published.
+    assert row.locator("h3 a").inner_text() == "Stage"
+    assert row.locator(".job-company").inner_text() == "Monitoring"
+    assert "⌕ Paused" in row.inner_text()
+    assert "Voir et postuler ↗" in row.inner_text()
+    assert "Trouvée il y a 2 min" in row.inner_text()
+    assert page.locator("#job-query").get_attribute("placeholder") == "Titre, entreprise…"
+    page.reload()
+    page.get_by_role("button", name="Radar d’offres").wait_for()
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    assert page.locator("#language-toggle").is_visible()
+    page.get_by_role("button", name="English").click()
+    page.get_by_role("button", name="Opportunity radar").wait_for()
+    assert page.locator("#job-query").get_attribute("placeholder") == "Search title, company…"
