@@ -110,6 +110,11 @@ class Store:
                 source TEXT PRIMARY KEY, gap_seconds REAL NOT NULL,
                 successes INTEGER NOT NULL DEFAULT 0, cooldown_until REAL NOT NULL DEFAULT 0
             );
+            CREATE TABLE IF NOT EXISTS user_priority_companies (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL, normalized TEXT NOT NULL, created_at REAL NOT NULL,
+                PRIMARY KEY(user_id, normalized)
+            );
             CREATE TABLE IF NOT EXISTS user_bans (
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 name TEXT NOT NULL, normalized TEXT NOT NULL, created_at REAL NOT NULL,
@@ -192,6 +197,8 @@ class Store:
             self.db.execute(
                 "ALTER TABLE user_job_state ADD COLUMN match_tier TEXT NOT NULL DEFAULT 'strong'"
             )
+        if "feedback" not in user_state_columns:
+            self.db.execute("ALTER TABLE user_job_state ADD COLUMN feedback TEXT")
         if "opened_at" not in user_state_columns:
             self.db.execute("ALTER TABLE user_job_state ADD COLUMN opened_at REAL")
         job_columns = {row[1] for row in self.db.execute("PRAGMA table_info(jobs)")}
@@ -395,6 +402,69 @@ class Store:
             return bool(
                 self.db.execute(
                     "DELETE FROM user_bans WHERE user_id=? AND normalized=?",
+                    (user_id, normalize(name)),
+                ).rowcount
+            )
+
+    # Telegram alert buttons (Applied / Not relevant / Block company).
+    def bot_users(self):
+        """Active accounts with their own bot, plus the admin (env bot fallback)."""
+        return [
+            dict(row)
+            for row in self.db.execute(
+                "SELECT id,telegram_token,telegram_chat_id FROM users WHERE active=1 "
+                "AND ((telegram_token!='' AND telegram_chat_id!='') OR id=1) ORDER BY id"
+            )
+        ]
+
+    def alert_job(self, user_id, job_id):
+        """The job behind an alert button, only if this account has it."""
+        row = self.db.execute(
+            "SELECT jobs.key,json_extract(jobs.payload,'$.company') AS company FROM jobs "
+            "JOIN user_job_state state ON state.job_key=jobs.key AND state.user_id=? "
+            "WHERE jobs.rowid=?",
+            (user_id, job_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def set_feedback(self, key, feedback, user_id=1):
+        with self.db:
+            return bool(
+                self.db.execute(
+                    "UPDATE user_job_state SET feedback=? WHERE job_key=? AND user_id=?",
+                    (feedback, key, user_id),
+                ).rowcount
+            )
+
+    # Priority companies: alerted first and louder, starred in the feed.
+    PRIORITY = (
+        "EXISTS (SELECT 1 FROM user_priority_companies p WHERE p.user_id=state.user_id "
+        "AND p.normalized=normalize_company(json_extract(jobs.payload, '$.company')))"
+    )
+
+    def priority_companies(self, user_id=1):
+        return [
+            dict(row)
+            for row in self.db.execute(
+                "SELECT name,normalized,created_at FROM user_priority_companies "
+                "WHERE user_id=? ORDER BY name",
+                (user_id,),
+            )
+        ]
+
+    def add_priority_company(self, name, user_id=1):
+        with self.db:
+            self.db.execute(
+                "INSERT OR IGNORE INTO user_priority_companies VALUES (?,?,?,?)",
+                (user_id, name.strip(), normalize(name), time.time()),
+            )
+        return self.priority_companies(user_id)
+
+    def remove_priority_company(self, name, user_id=1):
+        with self.db:
+            return bool(
+                self.db.execute(
+                    "DELETE FROM user_priority_companies WHERE user_id=? AND normalized=?",
                     (user_id, normalize(name)),
                 ).rowcount
             )
@@ -791,6 +861,7 @@ class Store:
         data.update(json.loads(data.pop("payload")))
         data["applied"] = bool(data["applied"])
         data["tracked"] = bool(data.get("tracked", False))
+        data["priority"] = bool(data.get("priority", False))
         return data
 
     def jobs(
@@ -841,7 +912,8 @@ class Store:
             "publication_sort_time(jobs.payload,jobs.last_seen) AS publication_sort_at,"
             "state.last_seen,"
             "state.status,state.attempts,state.next_attempt,state.sent_at,state.delivery_ms,"
-            "state.error,state.applied,state.opened_at,state.match_tier,"
+            "state.error,state.applied,state.opened_at,state.feedback,state.match_tier,"
+            + self.PRIORITY + " AS priority,"
             "EXISTS(SELECT 1 FROM application_tracking t "
             "WHERE t.user_id=state.user_id AND t.job_key=jobs.key AND t.active=1) AS tracked "
             "FROM jobs "
@@ -1047,16 +1119,18 @@ class Store:
             else ""
         )
         rows = self.db.execute(
-            "SELECT jobs.key,jobs.source,jobs.payload,state.detected_at AS first_seen,"
-            "state.last_seen,state.status,state.attempts,state.next_attempt,state.sent_at,"
-            "state.delivery_ms,state.error,state.match_tier,"
+            "SELECT jobs.rowid AS job_id,jobs.key,jobs.source,jobs.payload,"
+            "state.detected_at AS first_seen,state.last_seen,state.status,state.attempts,"
+            "state.next_attempt,state.sent_at,"
+            "state.delivery_ms,state.error,state.match_tier," + self.PRIORITY + " AS priority,"
             "state.applied,state.user_id,users.telegram_token,users.telegram_chat_id,"
             + self.INTERNSHIP_ELIGIBLE + " AS internship_eligible "
             "FROM user_job_state state JOIN jobs ON jobs.key=state.job_key "
             "JOIN users ON users.id=state.user_id WHERE state.status='pending' "
             "AND state.next_attempt<=? AND users.active=1 "
             + configured_clause
-            + "ORDER BY state.detected_at,jobs.key",
+            # Priority companies jump the queue; otherwise first found, first sent.
+            + "ORDER BY priority DESC,state.detected_at,jobs.key",
             (time.time(),),
         )
         for row in list(rows):

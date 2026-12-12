@@ -63,3 +63,18 @@ def test_jobs_api_lists_matched_searches_and_status_lists_unavailable_sources(tm
         assert jobs[0]["matched_searches"] == ["Cloud Paris", "DevOps"]
         assert jobs[0]["publication_precise"] is True
         assert json.dumps(jobs).count("Alice secret") == 0
+
+
+def test_installable_app_files_are_served(tmp_path):
+    app = create_app(Settings(database=str(tmp_path / "pwa.sqlite3")), run_monitor=False)
+    with TestClient(app) as client:
+        page = client.get("/").text
+        assert "/static/manifest.webmanifest" in page
+        manifest = client.get("/static/manifest.webmanifest").json()
+        assert manifest["start_url"] == "/" and manifest["display"] == "standalone"
+        for icon in manifest["icons"]:
+            assert client.get(icon["src"]).status_code == 200
+        worker = client.get("/sw.js")
+        assert worker.status_code == 200
+        assert worker.headers["content-type"].startswith("text/javascript")
+        assert "/api/" in worker.text  # API calls are never cached

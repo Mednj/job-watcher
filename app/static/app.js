@@ -262,7 +262,13 @@ function renderStatus() {
   $("connections").innerHTML = sources.filter((key) => !employerCatalog[key]).map(renderConnection).join("");
   $("employer-connections").innerHTML = employerSources.map(renderConnection).join("");
   $("employer-active-count").textContent = `${employerSources.filter((key) => active.some((search) => search.sources.includes(key))).length} active`;
-  $("telegram-banner").classList.toggle("hidden", s.telegram_configured);
+  // Guided first run: stays until there is a search and a Telegram bot.
+  const hasSearch = s.searches.length > 0;
+  $("telegram-banner").classList.toggle("hidden", hasSearch && s.telegram_configured);
+  $("setup-step-search").classList.toggle("done", hasSearch);
+  $("setup-step-telegram").classList.toggle("done", s.telegram_configured);
+  $("setup-step-search").classList.toggle("current", !hasSearch);
+  $("setup-step-telegram").classList.toggle("current", hasSearch && !s.telegram_configured);
   $("delivery-title").textContent = s.telegram_configured
     ? "Credentials configured"
     : "Not connected yet";
@@ -321,9 +327,9 @@ function renderJobs() {
       const freshTag = fresh ? '<span class="tag fresh" title="Published less than an hour ago">&lt;1h</span>' : "";
       const newTag = isNewJob(job) ? '<span class="tag new" title="Found since your last visit">New</span>' : "";
       const matched = (job.matched_searches || []).length
-        ? `<span class="job-search" title="Matched by your saved search">⌕ ${esc(job.matched_searches.join(", "))}</span>`
+        ? `<span class="job-search" translate="no" title="Matched by your saved search">⌕ ${esc(job.matched_searches.join(", "))}</span>`
         : "";
-      return `<article class="job${job.applied ? " applied" : ""}${newTag ? " is-new" : ""}">${logo(job.source)}<div class="job-main"><h3><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(job.title)}</a>${newTag}${freshTag}${possible}</h3><div class="job-meta"><span class="job-company">${esc(job.company)}</span><span>⌖ ${esc(job.location)}</span>${job.contract ? `<span class="job-contract">${esc(job.contract)}</span>` : ""}<span>${esc(sourceName(job.source))}</span>${job.published_label ? `<span>Published ${esc(job.published_label)}</span>` : ""}${matched}</div>${others.length ? `<p class="also-on">Also on ${others.map((other) => `<a data-job-open="${esc(other.key)}" href="${esc(safeJobUrl(other.url))}" target="_blank" rel="noopener noreferrer">${esc(sourceName(other.source))}</a>`).join(", ")}</p>` : ""}${job.error ? `<p class="search-error">${esc(job.error)}</p>` : ""}${feedback}${job.applied ? `<button class="text-button" data-track-offer="${esc(job.key)}">${job.tracked ? "View progress" : "Track application"}</button>` : ""}</div><div class="job-right">${job.applied ? '<div class="application-status"><span>✓ Applied</span><span aria-hidden="true">·</span><button aria-label="Undo applied" data-job-undo="' + esc(job.key) + '">Undo</button></div>' : `<span class="badge ${badge[1]}">${badge[0]}</span>`}<small>Found ${esc(age(job.first_seen))}</small><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">View & apply ↗</a></div></article>`;
+      return `<article class="job${job.applied ? " applied" : ""}${newTag ? " is-new" : ""}">${logo(job.source)}<div class="job-main"><h3><a translate="no" data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(job.title)}</a>${job.priority ? '<span class="tag priority" title="Priority company">★ Priority</span>' : ""}${newTag}${freshTag}${possible}${job.feedback === "not_relevant" ? '<span class="tag dismissed" title="You marked this offer not relevant from Telegram">Not relevant</span>' : ""}</h3><div class="job-meta"><span class="job-company" translate="no">${esc(job.company)}</span><button class="star-company${job.priority ? " active" : ""}" data-priority-company="${esc(job.company)}" data-priority-on="${job.priority ? "1" : ""}" aria-label="${job.priority ? "Remove priority company" : "Make priority company"}" title="${job.priority ? "Remove priority company" : "Make priority company"}">${job.priority ? "★" : "☆"}</button><span>⌖ ${esc(job.location)}</span>${job.contract ? `<span class="job-contract">${esc(job.contract)}</span>` : ""}<span>${esc(sourceName(job.source))}</span>${job.published_label ? `<span>Published ${esc(job.published_label)}</span>` : ""}${matched}</div>${others.length ? `<p class="also-on">Also on ${others.map((other) => `<a data-job-open="${esc(other.key)}" href="${esc(safeJobUrl(other.url))}" target="_blank" rel="noopener noreferrer">${esc(sourceName(other.source))}</a>`).join(", ")}</p>` : ""}${job.error ? `<p class="search-error">${esc(job.error)}</p>` : ""}${feedback}${job.applied ? `<button class="text-button" data-track-offer="${esc(job.key)}">${job.tracked ? "View progress" : "Track application"}</button>` : ""}</div><div class="job-right">${job.applied ? '<div class="application-status"><span>✓ Applied</span><span aria-hidden="true">·</span><button aria-label="Undo applied" data-job-undo="' + esc(job.key) + '">Undo</button></div>' : `<span class="badge ${badge[1]}">${badge[0]}</span>`}<small>Found ${esc(age(job.first_seen))}</small><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">View & apply ↗</a></div></article>`;
     })
     .join("");
 }
@@ -369,7 +375,7 @@ function renderSearches() {
                 `<div class="search-health"><b>${sourceName(t.source)}</b> · ${!s.enabled ? "Paused" : isUnavailable(t.source) ? "Not available · no working integration yet" : t.error ? "Needs attention" : t.initialized ? "Watching" : "First scan pending"}<br>Last success: ${esc(date(t.last_success))} · ${t.last_count} matches · ${t.last_new} new alerts${t.last_duration_ms != null ? ` · ${(t.last_duration_ms / 1000).toFixed(2)}s scan` : ""}<br>${s.enabled ? `Next eligible check: ${esc(date(Math.max(t.next_check, state.status.sources.find((x) => x.source === t.source)?.next_request || 0)))}` : ""}${t.error && !isUnavailable(t.source) ? `<p class="search-error">${esc(t.error)}</p>` : ""}${s.enabled ? pacingDescription(t.source) : ""}</div>`,
             )
             .join("");
-          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3>${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b>${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${health}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
+          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3 translate="no">${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b translate="no">${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${health}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
         })
         .join("")
     : empty(
@@ -402,6 +408,7 @@ async function refresh() {
     renderStatus();
     renderJobs();
     await refreshBans();
+    await refreshPriority();
     if (typeof refreshTracking === "function") await refreshTracking();
   } catch (error) {
     $("worker-label").textContent = error.message;
@@ -843,6 +850,8 @@ for (const [id, route, message] of [
       $(id).disabled = false;
     }
   });
+if ("serviceWorker" in navigator)
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
 refresh();
 setInterval(() => {
   if (!document.hidden && !$("auth-dialog").open) refresh();
@@ -1005,5 +1014,51 @@ document.addEventListener("click", async (event) => {
     toast("Recruiter allowed again.");
   } catch (error) {
     toast(error.message, true);
+  }
+});
+
+async function refreshPriority() {
+  const companies = await api("priority-companies");
+  $("priority-count").textContent = companies.length;
+  $("priority-companies").innerHTML = companies.length
+    ? companies
+        .map(
+          (c) =>
+            `<article class="job"><div class="job-main"><h3>★ ${esc(c.name)}</h3><p class="muted">Starred, first in the alert queue, pinned in Telegram</p></div><button class="secondary" data-priority-company="${esc(c.name)}" data-priority-on="1">Remove</button></article>`,
+        )
+        .join("")
+    : '<p class="muted">No priority companies yet. Use the ☆ next to a company in the feed, or add one here.</p>';
+}
+$("priority-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  try {
+    await api("priority-companies", {
+      method: "POST",
+      body: JSON.stringify({ name: $("priority-name").value }),
+    });
+    $("priority-form").reset();
+    toast("Priority company added.");
+    await refresh();
+  } catch (error) {
+    toast(error.message.replace(/^name:\s*/i, ""), true);
+  }
+});
+document.addEventListener("click", async (event) => {
+  const button = event.target.closest("[data-priority-company]");
+  if (!button) return;
+  const name = button.dataset.priorityCompany;
+  const on = Boolean(button.dataset.priorityOn);
+  button.disabled = true;
+  try {
+    if (on)
+      await api(`priority-companies/${encodeURIComponent(name)}`, { method: "DELETE" });
+    else
+      await api("priority-companies", { method: "POST", body: JSON.stringify({ name }) });
+    toast(on ? "No longer a priority company." : `${name} is now a priority company.`);
+    await refresh();
+  } catch (error) {
+    toast(error.message.replace(/^name:\s*/i, ""), true);
+  } finally {
+    button.disabled = false;
   }
 });
