@@ -17,6 +17,7 @@ class Settings:
     max_pages: int = 5
     # Telegram health alerts: failure/recovery messages and a daily status report.
     health_alerts: bool = True
+    telegram_buttons: bool = True
     failure_alert_seconds: float = 600
     daily_report_hour: int = 9
     timezone: str = "Europe/Paris"
@@ -38,6 +39,8 @@ class Settings:
             http_timeout=max(5, float(os.getenv("HTTP_TIMEOUT_SECONDS", "20"))),
             max_pages=min(20, max(1, int(os.getenv("MAX_RESULT_PAGES", "5")))),
             health_alerts=os.getenv("HEALTH_ALERTS", "on").strip().lower()
+            not in ("0", "off", "false", "no"),
+            telegram_buttons=os.getenv("TELEGRAM_BUTTONS", "on").strip().lower()
             not in ("0", "off", "false", "no"),
             failure_alert_seconds=max(
                 60, float(os.getenv("FAILURE_ALERT_MINUTES", "10")) * 60
