@@ -11,7 +11,14 @@ from app.models import SOURCES, SearchInput
 from app.pacing import recovered, restricted
 from app.sources import SourceError, fetch_jobs
 from app.store import Store
-from app.telegram import DeliveryError, Telegram, format_message
+from app.telegram import (
+    DONE_LABELS,
+    DeliveryError,
+    Telegram,
+    alert_buttons,
+    format_message,
+    parse_callback,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +30,8 @@ class Monitor:
         self.wake_delivery = asyncio.Event()
         self.client = None
         self.telegram_client = None
+        self.callback_client = None
+        self.update_offsets = {}
         self.telegram = None
         self.delivery_error = {}
         self.running = False
@@ -44,6 +53,10 @@ class Monitor:
         self.running = True
         self.tasks = [asyncio.create_task(self.source_loop(source)) for source in SOURCES]
         self.tasks.append(asyncio.create_task(self.delivery_loop()))
+        if self.settings.telegram_buttons:
+            # A separate client so button polling can never queue behind or delay alerts.
+            self.callback_client = httpx.AsyncClient(timeout=10)
+            self.tasks.append(asyncio.create_task(self.callback_loop()))
         if self.settings.health_alerts:
             self.tasks.append(asyncio.create_task(self.health_loop()))
 
@@ -56,6 +69,8 @@ class Monitor:
             await self.client.aclose()
         if self.telegram_client:
             await self.telegram_client.aclose()
+        if self.callback_client:
+            await self.callback_client.aclose()
 
     async def scan(self, search):
         config = SearchInput.model_validate(search).for_source(
@@ -221,16 +236,16 @@ class Monitor:
                 logger.error("Source worker error; source=%s", source)
             await asyncio.sleep(0.5)
 
-    def bot_for(self, user_id, telegram_token="", telegram_chat_id=""):
+    def bot_for(self, user_id, telegram_token="", telegram_chat_id="", client=None):
         if not telegram_token and user_id == 1:
-            return self.telegram
+            return Telegram(self.settings, client) if client else self.telegram
         return Telegram(
             SimpleNamespace(
                 telegram_token=telegram_token,
                 telegram_chat_id=telegram_chat_id,
                 telegram_configured=bool(telegram_token and telegram_chat_id),
             ),
-            self.telegram_client,
+            client or self.telegram_client,
         )
 
     async def send_to_user(self, user_id, message):
@@ -274,12 +289,19 @@ class Monitor:
             except Exception:  # Context is optional; never hold an alert back for it.
                 names = {}
             job["matched_searches"] = names.get(job["key"], [])
-            await personal_bot.send(format_message(job))
+            buttons = (
+                alert_buttons(job["job_id"])
+                if self.settings.telegram_buttons and job.get("job_id")
+                else None
+            )
+            message_id = await personal_bot.send(format_message(job), buttons)
             self.store.delivery_sent(
                 job["user_id"], job["key"], (time.perf_counter() - start) * 1000
             )
             self.delivery_error.pop(job["user_id"], None)
             self.telegram_gate[job["user_id"]] = time.time() + 1.05
+            if job.get("priority"):
+                await personal_bot.pin(message_id)
         except DeliveryError as exc:
             delay = max(exc.retry_after or 0, min(3600, 2 ** min(job["attempts"] + 1, 10)))
             self.store.delivery_failed(job["user_id"], job["key"], str(exc), delay, exc.permanent)
@@ -301,3 +323,57 @@ class Monitor:
                 await asyncio.wait_for(self.wake_delivery.wait(), timeout=0.5)
             except TimeoutError:
                 pass
+
+    async def callback_loop(self):
+        """Poll each account's bot for alert-button taps (short polls, every few seconds)."""
+        while True:
+            try:
+                for user in self.store.bot_users():
+                    await self.poll_buttons(user)
+            except Exception:
+                logger.error("Telegram button worker error")
+            await self.sleep(3)
+
+    async def poll_buttons(self, user):
+        bot = self.bot_for(
+            user["id"], user["telegram_token"], user["telegram_chat_id"], self.callback_client
+        )
+        if not bot.settings.telegram_configured:
+            return
+        offset = self.update_offsets.get(user["id"])
+        for update in await bot.updates(offset):
+            self.update_offsets[user["id"]] = update["update_id"] + 1
+            query = update.get("callback_query")
+            if query:
+                await self.handle_button(user["id"], bot, query)
+
+    async def handle_button(self, user_id, bot, query):
+        message = query.get("message") or {}
+        chat_id = str((message.get("chat") or {}).get("id", ""))
+        parsed = parse_callback(query.get("data"))
+        job = parsed and self.store.alert_job(user_id, parsed[1])
+        # Only taps from this account's own chat on its own alerts are honored.
+        if not parsed or not job or chat_id != str(bot.settings.telegram_chat_id):
+            await bot.call("answerCallbackQuery", {
+                "callback_query_id": query.get("id"),
+                "text": "This alert is no longer available.",
+            })
+            return
+        action = parsed[0]
+        if action == "applied":
+            self.store.set_applied(job["key"], True, user_id)
+        elif action == "not_relevant":
+            self.store.set_feedback(job["key"], "not_relevant", user_id)
+        elif action == "block":
+            self.store.ban_recruiter(job["company"], user_id)
+        await bot.call("answerCallbackQuery", {
+            "callback_query_id": query.get("id"), "text": DONE_LABELS[action],
+        })
+        if message.get("message_id"):
+            await bot.call("editMessageReplyMarkup", {
+                "chat_id": chat_id,
+                "message_id": message["message_id"],
+                "reply_markup": {"inline_keyboard": [[
+                    {"text": DONE_LABELS[action], "callback_data": "done"}
+                ]]},
+            })

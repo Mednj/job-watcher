@@ -10,7 +10,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
@@ -33,6 +33,7 @@ from app.models import (
     UserCreate,
 )
 from app.monitor import Monitor
+from app.performance import source_performance
 from app.preview import preview
 from app.providers import UNAVAILABLE
 from app.publication import publication_is_precise
@@ -84,7 +85,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         + json.dumps(catalog)
         + "</script>",
     )
-    for asset in ("app.js", "tracking.js", "style.css"):
+    for asset in ("app.js", "tracking.js", "i18n.js", "style.css"):
         digest = hashlib.sha256((STATIC / asset).read_bytes()).hexdigest()[:12]
         dashboard_html = dashboard_html.replace(
             f'"/static/{asset}"', f'"/static/{asset}?v={digest}"'
@@ -165,6 +166,15 @@ def create_app(settings: Settings | None = None, run_monitor=True):
     async def dashboard():
         return HTMLResponse(dashboard_html, headers={"Cache-Control": "no-cache"})
 
+    @app.get("/sw.js", include_in_schema=False)
+    async def service_worker():
+        # Served from the root so the installed app's scope covers the whole dashboard.
+        return FileResponse(
+            STATIC / "sw.js",
+            media_type="text/javascript",
+            headers={"Cache-Control": "no-cache"},
+        )
+
     @app.get("/api/status")
     async def status(request: Request):
         store, monitor = request.app.state.store, request.app.state.monitor
@@ -196,6 +206,10 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                 for source in SOURCES
             ],
         }
+
+    @app.get("/api/source-performance")
+    async def performance(request: Request):
+        return source_performance(request.app.state.store, request.state.user["id"])
 
     @app.get("/api/jobs")
     async def jobs(
@@ -317,6 +331,22 @@ def create_app(settings: Settings | None = None, run_monitor=True):
     async def clear_telegram_settings(request: Request):
         request.app.state.store.clear_telegram_settings(request.state.user["id"])
         return {"configured": False, "chat_id": ""}
+
+    @app.get("/api/priority-companies")
+    async def priority_companies(request: Request):
+        return request.app.state.store.priority_companies(request.state.user["id"])
+
+    @app.post("/api/priority-companies")
+    async def add_priority_company(company: RecruiterBan, request: Request):
+        return request.app.state.store.add_priority_company(
+            company.name, request.state.user["id"]
+        )
+
+    @app.delete("/api/priority-companies/{name}")
+    async def remove_priority_company(name: str, request: Request):
+        if not request.app.state.store.remove_priority_company(name, request.state.user["id"]):
+            raise HTTPException(404, "Company not found")
+        return {"ok": True}
 
     @app.get("/api/recruiter-bans")
     async def recruiter_bans(request: Request):

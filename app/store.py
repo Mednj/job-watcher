@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from app.auth import hash_password, session_hash, verify_password
+from app.dedupe import fingerprint, payload_fingerprint
 from app.matching import suggestions
 from app.models import Job, SearchInput, normalize
 from app.publication import publication_sort_time
@@ -44,6 +45,7 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.create_function("normalize_company", 1, normalize, deterministic=True)
+        self.db.create_function("job_fingerprint", 1, payload_fingerprint, deterministic=True)
         self.db.create_function(
             "publication_sort_time", 2, publication_sort_time, deterministic=True
         )
@@ -107,6 +109,11 @@ class Store:
             CREATE TABLE IF NOT EXISTS source_pacing (
                 source TEXT PRIMARY KEY, gap_seconds REAL NOT NULL,
                 successes INTEGER NOT NULL DEFAULT 0, cooldown_until REAL NOT NULL DEFAULT 0
+            );
+            CREATE TABLE IF NOT EXISTS user_priority_companies (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                name TEXT NOT NULL, normalized TEXT NOT NULL, created_at REAL NOT NULL,
+                PRIMARY KEY(user_id, normalized)
             );
             CREATE TABLE IF NOT EXISTS user_bans (
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -190,8 +197,16 @@ class Store:
             self.db.execute(
                 "ALTER TABLE user_job_state ADD COLUMN match_tier TEXT NOT NULL DEFAULT 'strong'"
             )
+        if "feedback" not in user_state_columns:
+            self.db.execute("ALTER TABLE user_job_state ADD COLUMN feedback TEXT")
         if "opened_at" not in user_state_columns:
             self.db.execute("ALTER TABLE user_job_state ADD COLUMN opened_at REAL")
+        job_columns = {row[1] for row in self.db.execute("PRAGMA table_info(jobs)")}
+        if "fingerprint" not in job_columns:
+            # One-time backfill so offers found before this change still group together.
+            self.db.execute("ALTER TABLE jobs ADD COLUMN fingerprint TEXT")
+            self.db.execute("UPDATE jobs SET fingerprint=job_fingerprint(payload)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS jobs_fingerprint ON jobs(fingerprint)")
         if "last_seen" not in user_state_columns:
             self.db.execute(
                 "ALTER TABLE user_job_state ADD COLUMN last_seen REAL NOT NULL DEFAULT 0"
@@ -391,6 +406,69 @@ class Store:
                 ).rowcount
             )
 
+    # Telegram alert buttons (Applied / Not relevant / Block company).
+    def bot_users(self):
+        """Active accounts with their own bot, plus the admin (env bot fallback)."""
+        return [
+            dict(row)
+            for row in self.db.execute(
+                "SELECT id,telegram_token,telegram_chat_id FROM users WHERE active=1 "
+                "AND ((telegram_token!='' AND telegram_chat_id!='') OR id=1) ORDER BY id"
+            )
+        ]
+
+    def alert_job(self, user_id, job_id):
+        """The job behind an alert button, only if this account has it."""
+        row = self.db.execute(
+            "SELECT jobs.key,json_extract(jobs.payload,'$.company') AS company FROM jobs "
+            "JOIN user_job_state state ON state.job_key=jobs.key AND state.user_id=? "
+            "WHERE jobs.rowid=?",
+            (user_id, job_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def set_feedback(self, key, feedback, user_id=1):
+        with self.db:
+            return bool(
+                self.db.execute(
+                    "UPDATE user_job_state SET feedback=? WHERE job_key=? AND user_id=?",
+                    (feedback, key, user_id),
+                ).rowcount
+            )
+
+    # Priority companies: alerted first and louder, starred in the feed.
+    PRIORITY = (
+        "EXISTS (SELECT 1 FROM user_priority_companies p WHERE p.user_id=state.user_id "
+        "AND p.normalized=normalize_company(json_extract(jobs.payload, '$.company')))"
+    )
+
+    def priority_companies(self, user_id=1):
+        return [
+            dict(row)
+            for row in self.db.execute(
+                "SELECT name,normalized,created_at FROM user_priority_companies "
+                "WHERE user_id=? ORDER BY name",
+                (user_id,),
+            )
+        ]
+
+    def add_priority_company(self, name, user_id=1):
+        with self.db:
+            self.db.execute(
+                "INSERT OR IGNORE INTO user_priority_companies VALUES (?,?,?,?)",
+                (user_id, name.strip(), normalize(name), time.time()),
+            )
+        return self.priority_companies(user_id)
+
+    def remove_priority_company(self, name, user_id=1):
+        with self.db:
+            return bool(
+                self.db.execute(
+                    "DELETE FROM user_priority_companies WHERE user_id=? AND normalized=?",
+                    (user_id, normalize(name)),
+                ).rowcount
+            )
+
     def close(self):
         self.db.close()
 
@@ -547,6 +625,22 @@ class Store:
                 (source, timestamp),
             )
 
+    DUPLICATE_WINDOW = 30 * 86400
+
+    def _alerted_elsewhere(self, user_id, job, now):
+        """True when this account was already alerted about the same offer on another board."""
+        key = fingerprint(job.title, job.company, job.location)
+        if not key:
+            return False
+        return bool(self.db.execute(
+            "SELECT 1 FROM jobs JOIN user_job_state state ON state.job_key=jobs.key "
+            # Only across boards: two postings with the same title on one board can be
+            # two real openings, and missing one is worse than a second alert.
+            "WHERE jobs.fingerprint=? AND jobs.source!=? AND state.user_id=? "
+            "AND state.status IN ('pending','sent','failed') AND state.detected_at>=? LIMIT 1",
+            (key, job.source, user_id, now - self.DUPLICATE_WINDOW),
+        ).fetchone())
+
     def record_scan(self, search_id, config: SearchInput, jobs: list[Job], duration_ms: float):
         current = self.search(search_id)
         # Ignore a result if its search was deleted, paused or changed while the request ran.
@@ -572,8 +666,8 @@ class Store:
         with self.db:
             for job in jobs:
                 self.db.execute(
-                    "INSERT OR IGNORE INTO jobs(key,source,payload,first_seen,last_seen,status) "
-                    "VALUES (?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO jobs(key,source,payload,first_seen,last_seen,status,"
+                    "fingerprint) VALUES (?,?,?,?,?,?,?)",
                     (
                         job.key,
                         job.source,
@@ -581,12 +675,17 @@ class Store:
                         now,
                         now,
                         "pending",
+                        fingerprint(job.title, job.company, job.location),
                     ),
                 )
                 # Alert and application state belongs to a user, even when the listing
                 # itself was already found by another user's search.
                 # Near misses are kept for the dashboard but never alerted.
                 tier = tiers[job.key]
+                status = "near_miss" if tier == "near" else "pending"
+                if status == "pending" and self._alerted_elsewhere(current["user_id"], job, now):
+                    # Same offer already alerted from another board: keep the earliest alert.
+                    status = "duplicate"
                 state_cursor = self.db.execute(
                     "INSERT OR IGNORE INTO user_job_state "
                     "(user_id,job_key,status,detected_at,last_seen,match_tier) "
@@ -594,14 +693,14 @@ class Store:
                     (
                         current["user_id"],
                         job.key,
-                        "near_miss" if tier == "near" else "pending",
+                        status,
                         now,
                         now,
                         tier,
                     ),
                 )
                 if state_cursor.rowcount:
-                    new_count += tier != "near"
+                    new_count += status == "pending"
                 else:
                     # A near miss that now matches (e.g. a newly added term, or another
                     # search) is alerted; a possible match confirmed as strong is relabeled.
@@ -623,8 +722,13 @@ class Store:
                         (now, current["user_id"], job.key),
                     )
                 self.db.execute(
-                    "UPDATE jobs SET last_seen=?,payload=? WHERE key=?",
-                    (now, json.dumps(job.to_dict(), ensure_ascii=False), job.key),
+                    "UPDATE jobs SET last_seen=?,payload=?,fingerprint=? WHERE key=?",
+                    (
+                        now,
+                        json.dumps(job.to_dict(), ensure_ascii=False),
+                        fingerprint(job.title, job.company, job.location),
+                        job.key,
+                    ),
                 )
                 self.db.execute(
                     "INSERT OR IGNORE INTO search_jobs VALUES (?,?)", (search_id, job.key)
@@ -757,6 +861,7 @@ class Store:
         data.update(json.loads(data.pop("payload")))
         data["applied"] = bool(data["applied"])
         data["tracked"] = bool(data.get("tracked", False))
+        data["priority"] = bool(data.get("priority", False))
         return data
 
     def jobs(
@@ -802,11 +907,13 @@ class Store:
             )
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         rows = self.db.execute(
-            "SELECT jobs.key,jobs.source,jobs.payload,state.detected_at AS first_seen,"
+            "SELECT jobs.key,jobs.source,jobs.payload,jobs.fingerprint,"
+            "state.detected_at AS first_seen,"
             "publication_sort_time(jobs.payload,jobs.last_seen) AS publication_sort_at,"
             "state.last_seen,"
             "state.status,state.attempts,state.next_attempt,state.sent_at,state.delivery_ms,"
-            "state.error,state.applied,state.opened_at,state.match_tier,"
+            "state.error,state.applied,state.opened_at,state.feedback,state.match_tier,"
+            + self.PRIORITY + " AS priority,"
             "EXISTS(SELECT 1 FROM application_tracking t "
             "WHERE t.user_id=state.user_id AND t.job_key=jobs.key AND t.active=1) AS tracked "
             "FROM jobs "
@@ -1012,16 +1119,18 @@ class Store:
             else ""
         )
         rows = self.db.execute(
-            "SELECT jobs.key,jobs.source,jobs.payload,state.detected_at AS first_seen,"
-            "state.last_seen,state.status,state.attempts,state.next_attempt,state.sent_at,"
-            "state.delivery_ms,state.error,state.match_tier,"
+            "SELECT jobs.rowid AS job_id,jobs.key,jobs.source,jobs.payload,"
+            "state.detected_at AS first_seen,state.last_seen,state.status,state.attempts,"
+            "state.next_attempt,state.sent_at,"
+            "state.delivery_ms,state.error,state.match_tier," + self.PRIORITY + " AS priority,"
             "state.applied,state.user_id,users.telegram_token,users.telegram_chat_id,"
             + self.INTERNSHIP_ELIGIBLE + " AS internship_eligible "
             "FROM user_job_state state JOIN jobs ON jobs.key=state.job_key "
             "JOIN users ON users.id=state.user_id WHERE state.status='pending' "
             "AND state.next_attempt<=? AND users.active=1 "
             + configured_clause
-            + "ORDER BY state.detected_at,jobs.key",
+            # Priority companies jump the queue; otherwise first found, first sent.
+            + "ORDER BY priority DESC,state.detected_at,jobs.key",
             (time.time(),),
         )
         for row in list(rows):
