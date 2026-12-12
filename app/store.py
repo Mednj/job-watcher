@@ -18,6 +18,8 @@ from app.publication import publication_sort_time
 FAILURE_BACKOFF_CAP_SECONDS = 600
 # Raw listing keys kept per search and source to recognize where the last scan ended.
 SEEN_RETENTION_SECONDS = 14 * 86400
+# Monitoring events (failures, recoveries, daily summaries) kept for the admin page.
+EVENT_RETENTION_SECONDS = 90 * 86400
 
 
 class Store:
@@ -159,6 +161,16 @@ class Store:
                 alerted_at REAL NOT NULL, PRIMARY KEY(user_id, source)
             );
             CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS source_incidents (
+                source TEXT PRIMARY KEY, kind TEXT NOT NULL, since REAL NOT NULL,
+                opened_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS monitor_events (
+                id INTEGER PRIMARY KEY AUTOINCREMENT, created_at REAL NOT NULL,
+                kind TEXT NOT NULL, severity TEXT NOT NULL, source TEXT,
+                title TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '',
+                data TEXT NOT NULL DEFAULT '{}'
+            );
         """)
         if "failing_since" not in {
             row[1] for row in self.db.execute("PRAGMA table_info(search_sources)")
@@ -813,26 +825,60 @@ class Store:
                 (search_id, source, now - SEEN_RETENTION_SECONDS),
             )
 
-    def health_alerts(self, user_id):
+    # Service monitoring. Events form an append-only stream with increasing ids, so
+    # any consumer (the admin page, a future admin-only Telegram bot) can read
+    # everything after the last id it processed.
+    def open_incidents(self):
         return {
             row["source"]: dict(row)
-            for row in self.db.execute("SELECT * FROM health_alerts WHERE user_id=?", (user_id,))
+            for row in self.db.execute("SELECT * FROM source_incidents")
         }
 
-    def save_health_alert(self, user_id, source, kind, since):
+    def open_incident(self, source, kind, since):
         with self.db:
             self.db.execute(
-                "INSERT INTO health_alerts VALUES (?,?,?,?,?) ON CONFLICT(user_id,source) "
-                "DO UPDATE SET kind=excluded.kind,since=excluded.since,"
-                "alerted_at=excluded.alerted_at",
-                (user_id, source, kind, since, time.time()),
+                "INSERT INTO source_incidents VALUES (?,?,?,?) ON CONFLICT(source) "
+                "DO UPDATE SET kind=excluded.kind,since=excluded.since",
+                (source, kind, since, time.time()),
             )
 
-    def clear_health_alert(self, user_id, source):
+    def close_incident(self, source):
         with self.db:
-            self.db.execute(
-                "DELETE FROM health_alerts WHERE user_id=? AND source=?", (user_id, source)
+            self.db.execute("DELETE FROM source_incidents WHERE source=?", (source,))
+
+    def append_event(self, event):
+        now = time.time()
+        with self.db:
+            cursor = self.db.execute(
+                "INSERT INTO monitor_events(created_at,kind,severity,source,title,detail,data) "
+                "VALUES (?,?,?,?,?,?,?)",
+                (
+                    now,
+                    event["kind"],
+                    event["severity"],
+                    event.get("source"),
+                    event["title"],
+                    event.get("detail", ""),
+                    json.dumps(event.get("data") or {}),
+                ),
             )
+            self.db.execute(
+                "DELETE FROM monitor_events WHERE created_at<?", (now - EVENT_RETENTION_SECONDS,)
+            )
+        return cursor.lastrowid
+
+    def monitor_events(self, after=0, limit=100):
+        """Events with id > after, oldest first when paging forward from a cursor,
+        newest first when after is 0 (the latest events)."""
+        if after:
+            rows = self.db.execute(
+                "SELECT * FROM monitor_events WHERE id>? ORDER BY id LIMIT ?", (after, limit)
+            )
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM monitor_events ORDER BY id DESC LIMIT ?", (limit,)
+            )
+        return [{**dict(row), "data": json.loads(row["data"])} for row in rows]
 
     def get_state(self, key, default=None):
         row = self.db.execute("SELECT value FROM app_state WHERE key=?", (key,)).fetchone()

@@ -1,12 +1,13 @@
-"""Telegram health alerts: no silent failures and no silent stalls.
+"""Service health monitoring: no silent failures and no silent stalls.
 
-Each account gets one alert when a source it monitors has failed, or has not been
-checked, for longer than the configured threshold, one message when it recovers,
-and a short daily status report. Alert state is stored, so a restart neither
-repeats an alert nor forgets to announce a recovery.
+One event is recorded when a monitored source has failed, or has not been checked,
+for longer than the configured threshold, one when it recovers, and a daily summary.
+Events go to the monitoring stream for administrators, never to users' Telegram
+chats, which receive job offers only. Incident state is stored, so a restart neither
+repeats an event nor forgets a recovery.
 """
 
-import html
+import logging
 import time
 from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -28,6 +29,9 @@ NAMES = {
     "monster": "Monster",
     **{key: value["name"] for key, value in EMPLOYERS.items()},
 }
+
+
+logger = logging.getLogger(__name__)
 
 
 def source_name(source):
@@ -94,67 +98,105 @@ def source_issues(store, monitor, user_id, now, threshold, started_at):
     return issues
 
 
-def failure_message(source, issue, now):
-    name = html.escape(source_name(source))
+def failure_event(source, issue, now):
+    name = source_name(source)
     scope = (
         "all searches" if issue["searches"] == issue["total"]
         else f"{issue['searches']} of {issue['total']} searches"
     )
     if issue["kind"] == "failing":
         retry = max(0, issue["next_check"] - now)
-        return (
-            f"⚠️ <b>{name} checks are failing</b>\n\n"
-            f"No successful check for {duration(now - issue['since'])} ({scope}).\n"
-            f"Last error: {html.escape(str(issue['error'])[:300])}\n"
-            f"Next retry in {duration(retry) if retry >= 60 else 'under a minute'}. "
-            "New offers from this source may be missed until it recovers."
+        return {
+            "kind": "source_failing",
+            "severity": "critical",
+            "source": source,
+            "title": f"{name} checks are failing",
+            "detail": (
+                f"No successful check for {duration(now - issue['since'])} ({scope}). "
+                f"Last error: {str(issue['error'])[:300]}. "
+                f"Next retry in {duration(retry) if retry >= 60 else 'under a minute'}."
+            ),
+            "data": {"since": issue["since"], "searches": issue["searches"]},
+        }
+    return {
+        "kind": "source_stalled",
+        "severity": "critical",
+        "source": source,
+        "title": f"{name} checks have stalled",
+        "detail": (
+            f"Checks are {duration(now - issue['since'])} overdue ({scope}) without any "
+            "error being reported. The watcher may need a restart."
+        ),
+        "data": {"since": issue["since"], "searches": issue["searches"]},
+    }
+
+
+def recovery_event(source, incident, now):
+    return {
+        "kind": "source_recovered",
+        "severity": "ok",
+        "source": source,
+        "title": f"{source_name(source)} has recovered",
+        "detail": f"Checks are working again after {duration(now - incident['since'])}.",
+        "data": {"since": incident["since"], "duration": now - incident["since"]},
+    }
+
+
+def system_issues(store, monitor, now, threshold, started_at):
+    """Source problems across every active account, merged per source."""
+    merged, watched = {}, set()
+    for user in store.users():
+        if not user["active"]:
+            continue
+        watched.update(
+            source for source in monitored(store, user["id"]) if source not in UNAVAILABLE
         )
-    return (
-        f"⚠️ <b>{name} checks have stalled</b>\n\n"
-        f"Checks are {duration(now - issue['since'])} overdue ({scope}) without any error "
-        "being reported. The watcher may need a restart."
-    )
+        for source, issue in source_issues(
+            store, monitor, user["id"], now, threshold, started_at
+        ).items():
+            current = merged.get(source)
+            if current is None:
+                merged[source] = dict(issue)
+                continue
+            if issue["kind"] == "failing" and current["kind"] != "failing":
+                merged[source] = {**issue, "searches": issue["searches"] + current["searches"],
+                                  "total": issue["total"] + current["total"]}
+                continue
+            if issue["kind"] == current["kind"]:
+                current["since"] = min(current["since"], issue["since"])
+                current["searches"] += issue["searches"]
+                current["total"] += issue["total"]
+    return merged, watched
 
 
-def recovery_message(source, alert, now):
-    return (
-        f"✅ <b>{html.escape(source_name(source))} has recovered</b>\n\n"
-        f"Checks are working again after {duration(now - alert['since'])}. "
-        "Pages published during the outage are read again where the source allows it."
-    )
-
-
-def daily_message(store, monitor, user_id, now, threshold, started_at):
-    grouped = monitored(store, user_id)
-    active = [source for source in grouped if source not in UNAVAILABLE]
-    unavailable = [source for source in grouped if source in UNAVAILABLE]
-    issues = source_issues(store, monitor, user_id, now, threshold, started_at)
-    activity = store.activity_since(user_id, now - 86400)
-    lines = []
+def daily_event(store, monitor, now, threshold, started_at):
+    issues, watched = system_issues(store, monitor, now, threshold, started_at)
+    found = sent = 0
+    for user in store.users():
+        if user["active"]:
+            activity = store.activity_since(user["id"], now - 86400)
+            found += activity["found"]
+            sent += activity["sent"]
     if issues:
-        lines.append(
-            f"🟠 <b>Daily check: {len(issues)} of {len(active)} sources need attention</b>\n"
+        problems = ", ".join(
+            f"{source_name(source)} ({'failing' if issue['kind'] == 'failing' else 'stalled'} "
+            f"for {duration(now - issue['since'])})"
+            for source, issue in sorted(issues.items())
         )
-        for source, issue in sorted(issues.items()):
-            state = "failing" if issue["kind"] == "failing" else "stalled"
-            lines.append(
-                f"• {html.escape(source_name(source))}: {state} for "
-                f"{duration(now - issue['since'])}"
-            )
-        lines.append("")
+        title = f"Daily check: {len(issues)} of {len(watched)} sources need attention"
+        detail = f"Needs attention: {problems}. "
     else:
-        lines.append(f"🟢 <b>Daily check: all {len(active)} sources OK</b>\n")
-    lines.append(
-        f"Last 24 h: {activity['found']} new offers found, {activity['sent']} alerts sent."
-    )
-    if active:
-        lines.append("Watching: " + html.escape(", ".join(sorted(map(source_name, active)))))
-    if unavailable:
-        lines.append(
-            "Not monitorable right now: "
-            + html.escape(", ".join(sorted(map(source_name, unavailable))))
-        )
-    return "\n".join(lines)
+        title = f"Daily check: all {len(watched)} sources OK"
+        detail = ""
+    detail += f"Last 24 h across all accounts: {found} new offers found, {sent} alerts sent."
+    return {
+        "kind": "daily_summary",
+        "severity": "warning" if issues else "info",
+        "source": None,
+        "title": title,
+        "detail": detail,
+        "data": {"found": found, "sent": sent, "sources": len(watched), "issues": len(issues)},
+    }
 
 
 def local_now(timezone, now):
@@ -166,9 +208,18 @@ def local_now(timezone, now):
 
 
 class HealthReporter:
+    """Writes service health to the monitoring event stream, never to users' chats.
+
+    Users' Telegram chats receive job offers only. Failures, stalls, recoveries and a
+    daily summary are appended to `monitor_events` (shown on the admin Monitoring page
+    and readable with a cursor from /api/monitoring/events). Extra consumers, such as
+    a future admin-only Telegram bot, can be added to `sinks`.
+    """
+
     def __init__(self, monitor):
         self.monitor = monitor
         self.started_at = time.time()
+        self.sinks = []
 
     @property
     def store(self):
@@ -178,50 +229,45 @@ class HealthReporter:
     def settings(self):
         return self.monitor.settings
 
-    def recipients(self):
-        return [
-            user["id"]
-            for user in self.store.users()
-            if user["active"] and self.store.telegram_settings(user["id"])["configured"]
-        ]
+    async def publish(self, event):
+        event = {**event, "id": self.store.append_event(event), "created_at": time.time()}
+        for sink in self.sinks:
+            try:
+                await sink(event)
+            except Exception:
+                logger.error("Monitoring sink failed; event id=%s", event["id"])
+        return event
 
     async def check(self, now=None):
-        """Send due failure, recovery and daily messages. Returns the messages sent."""
+        """Record due failure, recovery and daily events. Returns the events published."""
         now = time.time() if now is None else now
-        sent = []
+        published = []
         threshold = self.settings.failure_alert_seconds
-        for user_id in self.recipients():
-            issues = source_issues(
-                self.store, self.monitor, user_id, now, threshold, self.started_at
-            )
-            alerts = self.store.health_alerts(user_id)
-            watched = monitored(self.store, user_id)
-            for source, issue in issues.items():
-                if source in alerts:
-                    continue
-                if await self.monitor.send_to_user(user_id, failure_message(source, issue, now)):
-                    self.store.save_health_alert(user_id, source, issue["kind"], issue["since"])
-                    sent.append((user_id, "failure", source))
-            for source, alert in alerts.items():
-                if source in issues:
-                    continue
-                if source not in watched:
-                    self.store.clear_health_alert(user_id, source)
-                    continue
-                if await self.monitor.send_to_user(user_id, recovery_message(source, alert, now)):
-                    self.store.clear_health_alert(user_id, source)
-                    sent.append((user_id, "recovery", source))
-            local = local_now(self.settings.timezone, now)
-            key = f"daily_report:{user_id}"
-            if (
-                watched
-                and local.hour >= self.settings.daily_report_hour
-                and self.store.get_state(key) != local.date().isoformat()
-            ):
-                message = daily_message(
-                    self.store, self.monitor, user_id, now, threshold, self.started_at
+        issues, watched = system_issues(
+            self.store, self.monitor, now, threshold, self.started_at
+        )
+        incidents = self.store.open_incidents()
+        for source, issue in sorted(issues.items()):
+            if source in incidents:
+                continue
+            published.append(await self.publish(failure_event(source, issue, now)))
+            self.store.open_incident(source, issue["kind"], issue["since"])
+        for source, incident in incidents.items():
+            if source in issues:
+                continue
+            if source in watched:
+                published.append(await self.publish(recovery_event(source, incident, now)))
+            self.store.close_incident(source)
+        local = local_now(self.settings.timezone, now)
+        if (
+            watched
+            and local.hour >= self.settings.daily_report_hour
+            and self.store.get_state("daily_summary") != local.date().isoformat()
+        ):
+            published.append(
+                await self.publish(
+                    daily_event(self.store, self.monitor, now, threshold, self.started_at)
                 )
-                if await self.monitor.send_to_user(user_id, message):
-                    self.store.set_state(key, local.date().isoformat())
-                    sent.append((user_id, "daily", None))
-        return sent
+            )
+            self.store.set_state("daily_summary", local.date().isoformat())
+        return published
