@@ -33,6 +33,7 @@ from app.models import (
     UserCreate,
 )
 from app.monitor import Monitor
+from app.performance import source_performance
 from app.preview import preview
 from app.providers import UNAVAILABLE
 from app.publication import publication_is_precise
@@ -205,6 +206,10 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                 for source in SOURCES
             ],
         }
+
+    @app.get("/api/source-performance")
+    async def performance(request: Request):
+        return source_performance(request.app.state.store, request.state.user["id"])
 
     @app.get("/api/jobs")
     async def jobs(

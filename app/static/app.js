@@ -528,6 +528,7 @@ document.addEventListener("click", async (event) => {
     page(button.dataset.page);
     if (button.dataset.page === "users") refreshUsers();
     if (button.dataset.page === "delivery") loadTelegramSettings();
+    if (button.dataset.page === "performance") loadPerformance();
   }
   if (button.hasAttribute("data-health-source")) {
     $("radar-details").open = true;
@@ -1017,6 +1018,29 @@ document.addEventListener("click", async (event) => {
   }
 });
 
+async function loadPerformance() {
+  try {
+    const data = await api("source-performance");
+    const delay = (seconds) => (seconds == null ? "—" : duration(seconds * 1000));
+    $("performance-rows").innerHTML = data.sources.length
+      ? data.sources
+          .map((row) => {
+            const unavailable = isUnavailable(row.source);
+            const now = !row.searches
+              ? ["Not watched", "idle"]
+              : unavailable
+                ? ["Not available", "idle"]
+                : row.failing
+                  ? ["Failing", "warning"]
+                  : ["OK", ""];
+            return `<tr class="${unavailable ? "unavailable" : ""}"><th scope="row">${esc(sourceName(row.source))}</th><td>${row.offers_per_day}</td><td>${delay(row.median_publish_to_alert_s)}${row.timed_alerts ? ` <small>(${row.timed_alerts})</small>` : ""}</td><td>${delay(row.median_found_to_alert_s)}</td><td>${row.duplicates || "—"}</td><td>${row.last_success ? esc(age(row.last_success)) : "—"}</td><td><span class="badge ${now[1]}" title="${esc(row.error || "")}">${now[0]}</span></td></tr>`;
+          })
+          .join("")
+      : '<tr><td colspan="7" class="muted">No board has been watched yet.</td></tr>';
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
 async function refreshPriority() {
   const companies = await api("priority-companies");
   $("priority-count").textContent = companies.length;

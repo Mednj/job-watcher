@@ -753,6 +753,28 @@ def test_headline_numbers_opened_filter_and_search_form_helpers(page):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
+def test_source_performance_page(page):
+    page.route("**/api/source-performance", lambda route: route.fulfill(json={
+        "days": 7, "sources": [
+            {"source": "linkedin", "offers": 21, "alerts": 20, "duplicates": 3,
+             "offers_per_day": 3.0, "median_publish_to_alert_s": 420, "timed_alerts": 12,
+             "median_found_to_alert_s": 4.2, "searches": 2, "failing": 0,
+             "last_success": time.time() - 30, "error": None},
+            {"source": "apec", "offers": 0, "alerts": 0, "duplicates": 0,
+             "offers_per_day": 0, "median_publish_to_alert_s": None, "timed_alerts": 0,
+             "median_found_to_alert_s": None, "searches": 1, "failing": 1,
+             "last_success": None, "error": "APEC search currently requires access approval"},
+        ],
+    }))
+    page.get_by_role("button", name="Source performance").click()
+    rows = page.locator("#performance-rows tr")
+    rows.first.wait_for()
+    linkedin = rows.nth(0).inner_text()
+    assert "LinkedIn" in linkedin and "3" in linkedin and "7.0m (12)" in linkedin
+    assert "4.2s" in linkedin and "OK" in linkedin
+    assert rows.nth(1).locator(".badge").inner_text() == "Not available"
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 def test_same_offer_on_several_boards_shows_as_one_card(page):
     now = time.time()
     base = {"title": "Alternant DevOps", "company": "Orange", "location": "Paris",

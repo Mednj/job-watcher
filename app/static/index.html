@@ -33,6 +33,9 @@
           <button class="nav-item" data-page="searches">
             <span>⌕</span> Saved searches <b id="search-count">0</b>
           </button>
+          <button class="nav-item" data-page="performance">
+            <span>▤</span> Source performance
+          </button>
           <button class="nav-item" data-page="applications">
             <span>✓</span> My applications <b id="tracking-count">0</b>
           </button>
@@ -258,6 +261,41 @@
             Checks default to every 60 seconds. Requests to the same platform
             are spaced apart; cooldowns and multiple searches can increase the
             actual interval.
+          </p>
+        </section>
+        <section class="page" id="page-performance">
+          <div class="heading-row">
+            <div>
+              <p class="eyebrow">WHERE SPEED AND RECALL STAND</p>
+              <h1>Source performance<span>.</span></h1>
+              <p class="subtitle">
+                Each board over the last 7 days: how many offers it brought,
+                how fast they reached you, and whether it is failing now.
+              </p>
+            </div>
+          </div>
+          <div class="table-wrap">
+            <table class="performance" id="performance-table">
+              <thead>
+                <tr>
+                  <th scope="col">Board</th>
+                  <th scope="col">Offers / day</th>
+                  <th scope="col">Published → alert</th>
+                  <th scope="col">Found → alert</th>
+                  <th scope="col">Duplicates</th>
+                  <th scope="col">Last success</th>
+                  <th scope="col">Now</th>
+                </tr>
+              </thead>
+              <tbody id="performance-rows"></tbody>
+            </table>
+          </div>
+          <p class="footnote">
+            Offers count alerts queued, sent or failed (not the first-scan
+            baseline or near misses). "Published → alert" uses only offers whose
+            board gave a precise publication time; the count is in brackets.
+            Medians, so one slow night does not dominate. Duplicates are copies
+            of an offer already alerted from another board.
           </p>
         </section>
         <section class="page" id="page-applications">
