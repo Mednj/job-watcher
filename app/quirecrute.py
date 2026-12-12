@@ -106,7 +106,7 @@ async def fetch_quirecrute(client, search):
     return [
         job
         for job in jobs
-        if job.matches(search)
+        if job.match_tier(search)
         and (
             normalize(search.location) in ("france", "any", "")
             or normalize(search.location) in normalize(job.location)

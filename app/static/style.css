@@ -1349,3 +1349,18 @@ pre {
 }
 .employer-options [hidden] { display: none; }
 .employer-connections { max-height: 320px; overflow-y: auto; margin-top: 12px; }
+.term-suggestions p {
+  margin: 4px 0;
+  font-size: 11px;
+}
+.chip {
+  background: #293138;
+  color: var(--text);
+  border-radius: 999px;
+  font-size: 11px;
+  padding: 4px 10px;
+  margin: 2px 2px 2px 0;
+}
+.chip:disabled {
+  color: var(--mint);
+}

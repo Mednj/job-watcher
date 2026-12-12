@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.employer_catalog import EMPLOYERS
+from app.matching import score
 
 Source = Literal[
     "linkedin",
@@ -74,6 +75,8 @@ class SearchInput(BaseModel):
     contract: Literal["any", "CDI", "CDD", "Alternance", "Stage", "Freelance"] = "any"
     experience: Literal["any", "entry", "experienced"] = "any"
     exclude_keywords: list[str] = Field(default_factory=list, max_length=30)
+    # The search's own equivalent terms: a title containing any of them is a full match.
+    synonyms: list[str] = Field(default_factory=list, max_length=30)
     interval_seconds: int = Field(default=60, ge=30, le=3600)
     enabled: bool = True
 
@@ -100,12 +103,12 @@ class SearchInput(BaseModel):
             raise ValueError("Must not be blank")
         return value
 
-    @field_validator("exclude_keywords")
+    @field_validator("exclude_keywords", "synonyms")
     @classmethod
     def clean_exclusions(cls, values):
         result = list(dict.fromkeys(x.strip() for x in values if x.strip()))
         if any(len(x) > 80 for x in result):
-            raise ValueError("Excluded keywords must be 80 characters or shorter")
+            raise ValueError("Each term must be 80 characters or shorter")
         return result
 
 
@@ -135,9 +138,14 @@ class Job:
         return f"{self.source}:{self.source_id}"
 
     def matches(self, search: SearchInput) -> bool:
+        """True when the job should be alerted (a strong or possible match)."""
+        return self.match_tier(search) in ("strong", "possible")
+
+    def match_tier(self, search: SearchInput) -> str | None:
+        """'strong', 'possible', 'near' (dashboard only) or None (irrelevant)."""
         text = normalize(f"{self.title} {self.company} {self.location}")
         if any(normalize(keyword) in text for keyword in search.exclude_keywords):
-            return False
+            return None
         title = normalize(self.title)
         if search.contract == "Stage":
             contract = normalize(self.contract)
@@ -160,7 +168,7 @@ class Job:
                 internship_label
                 or (unknown_contract and internship_title and not other_contract_title)
             ):
-                return False
+                return None
         keyword = normalize(search.keywords)
         if keyword == "it":
             terms = (
@@ -200,19 +208,22 @@ class Job:
             matched = any(
                 re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", title) for term in terms
             )
+            tier = "strong" if matched else score(self.title, "", search.synonyms)[0]
         else:
-            # Require every keyword term in the title to remove irrelevant provider suggestions
-            # (for example a tourism role in Saint-Cloud returned for the keyword cloud).
-            terms = re.findall(r"\w+", keyword)
-            matched = bool(terms) and all(
-                re.search(r"(?<!\w)" + re.escape(term) + r"(?!\w)", title) for term in terms
-            )
+            # Judge the title, never the location, so a tourism role in Saint-Cloud is not
+            # a "cloud" job. Word forms and equivalent terms are normalized (app/matching.py).
+            tier = score(self.title, search.keywords, search.synonyms)[0]
         if (
-            self.source in ("hellowork", "wttj", "francetravail", "polytech", "quirecrute")
-            or self.source in EMPLOYERS
-        ) and search.contract not in ("any", "Stage"):
-            matched = matched and normalize(self.contract) == normalize(search.contract)
-        return bool(matched)
+            tier
+            and (
+                self.source in ("hellowork", "wttj", "francetravail", "polytech", "quirecrute")
+                or self.source in EMPLOYERS
+            )
+            and search.contract not in ("any", "Stage")
+            and normalize(self.contract) != normalize(search.contract)
+        ):
+            return None
+        return tier
 
     def to_dict(self):
         return asdict(self)
@@ -270,6 +281,10 @@ class UserCreate(BaseModel):
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=10, max_length=256)
+
+
+class SynonymInput(BaseModel):
+    terms: list[str] = Field(min_length=1, max_length=10)
 
 
 class TelegramSettings(BaseModel):

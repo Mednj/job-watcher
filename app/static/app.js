@@ -248,12 +248,21 @@ function renderJobs() {
     pending: ["Waiting to send", "warning"],
     sent: ["Alert delivered", ""],
     failed: ["Delivery failed", "warning"],
+    near_miss: ["Near miss · not alerted", "idle"],
   };
   $("jobs").innerHTML = state.jobs
     .map((job) => {
       const badge = badges[job.status] || ["Unknown", "idle"];
+      const possible =
+        job.match_tier === "possible"
+          ? '<span class="badge warning" title="Every subject term matches, but the job type differs">Possible match</span>'
+          : "";
+      const feedback =
+        job.status === "near_miss" || job.match_tier === "possible"
+          ? `<button class="text-button" data-relevant="${esc(job.key)}">Relevant? Improve my search</button><div class="term-suggestions" data-suggestions-for="${esc(job.key)}"></div>`
+          : "";
       const safeUrl = safeJobUrl(job.url);
-      return `<article class="job${job.applied ? " applied" : ""}">${logo(job.source)}<div class="job-main"><h3><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(job.title)}</a></h3><p class="job-company">${esc(job.company)}</p><div class="job-meta"><span>⌖ ${esc(job.location)}</span><span class="job-contract">${esc(job.contract)}</span><span>${sourceName(job.source)}</span>${job.published_label ? `<span>Published ${esc(job.published_label)}</span>` : ""}</div>${job.error ? `<p class="search-error">${esc(job.error)}</p>` : ""}${job.applied ? `<button class="text-button" data-track-offer="${esc(job.key)}">${job.tracked ? "View progress" : "Track application"}</button>` : ""}</div><div class="job-right">${job.applied ? '<div class="application-status"><span>✓ Applied</span><span aria-hidden="true">·</span><button aria-label="Undo applied" data-job-undo="' + esc(job.key) + '">Undo</button></div>' : `<span class="badge ${badge[1]}">${badge[0]}</span>`}<small>Found ${esc(age(job.first_seen))}</small><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">View & apply ↗</a></div></article>`;
+      return `<article class="job${job.applied ? " applied" : ""}">${logo(job.source)}<div class="job-main"><h3><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(job.title)}</a></h3><p class="job-company">${esc(job.company)}</p><div class="job-meta"><span>⌖ ${esc(job.location)}</span><span class="job-contract">${esc(job.contract)}</span><span>${sourceName(job.source)}</span>${job.published_label ? `<span>Published ${esc(job.published_label)}</span>` : ""}</div>${job.error ? `<p class="search-error">${esc(job.error)}</p>` : ""}${feedback}${job.applied ? `<button class="text-button" data-track-offer="${esc(job.key)}">${job.tracked ? "View progress" : "Track application"}</button>` : ""}</div><div class="job-right">${job.applied ? '<div class="application-status"><span>✓ Applied</span><span aria-hidden="true">·</span><button aria-label="Undo applied" data-job-undo="' + esc(job.key) + '">Undo</button></div>' : `${possible}<span class="badge ${badge[1]}">${badge[0]}</span>`}<small>Found ${esc(age(job.first_seen))}</small><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">View & apply ↗</a></div></article>`;
     })
     .join("");
 }
@@ -278,7 +287,7 @@ function renderSearches() {
                 `<div class="search-health"><b>${sourceName(t.source)}</b> · ${!s.enabled ? "Paused" : t.error ? "Needs attention" : t.initialized ? "Watching" : "First scan pending"}<br>Last success: ${esc(date(t.last_success))} · ${t.last_count} matches · ${t.last_new} new alerts${t.last_duration_ms != null ? ` · ${(t.last_duration_ms / 1000).toFixed(2)}s scan` : ""}<br>${s.enabled ? `Next eligible check: ${esc(date(Math.max(t.next_check, state.status.sources.find((x) => x.source === t.source)?.next_request || 0)))}` : ""}${t.error ? `<p class="search-error">${esc(t.error)}</p>` : ""}${s.enabled ? pacingDescription(t.source) : ""}</div>`,
             )
             .join("");
-          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3>${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${s.error ? "warning" : !s.enabled ? "idle" : ""}">${!s.enabled ? "Paused" : s.error ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b>${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}</p>${health}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
+          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3>${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${s.error ? "warning" : !s.enabled ? "idle" : ""}">${!s.enabled ? "Paused" : s.error ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b>${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${health}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
         })
         .join("")
     : empty(
@@ -339,6 +348,7 @@ function searchDialog(search = null) {
   }
   $("search-interval").value = search?.interval_seconds || "60";
   $("search-exclusions").value = search?.exclude_keywords.join(", ") || "";
+  $("search-synonyms").value = search?.synonyms?.join(", ") || "";
   $("search-enabled").checked = search?.enabled ?? true;
   for (const source of sources)
     $(`search-${source}`).checked = search
@@ -435,6 +445,10 @@ $("search-form").addEventListener("submit", async (event) => {
     return;
   }
   config.exclude_keywords = $("search-exclusions")
+    .value.split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  config.synonyms = $("search-synonyms")
     .value.split(",")
     .map((x) => x.trim())
     .filter(Boolean);
@@ -688,7 +702,51 @@ document.addEventListener("click", async (event) => {
   }
   const undo = event.target.closest("[data-job-undo]");
   if (undo) await saveApplication(undo.dataset.jobUndo, false);
+  const relevant = event.target.closest("[data-relevant]");
+  if (relevant) await showTermSuggestions(relevant.dataset.relevant);
+  const addTerm = event.target.closest("[data-add-term]");
+  if (addTerm) await addSearchTerm(addTerm);
 });
+// Feedback loop: a relevant near miss or possible match suggests its title words
+// as new "Also match" terms for the searches that found it.
+async function showTermSuggestions(key) {
+  const box = document.querySelector(
+    `[data-suggestions-for="${CSS.escape(key)}"]`,
+  );
+  if (!box) return;
+  try {
+    const result = await api(`jobs/${encodeURIComponent(key)}/term-suggestions`);
+    box.innerHTML = result.searches.length
+      ? result.searches
+          .map(
+            (s) =>
+              `<p>Add to <b>${esc(s.search)}</b>: ${s.terms
+                .map(
+                  (term) =>
+                    `<button class="chip" data-add-term="${esc(term)}" data-search-id="${s.search_id}">+ ${esc(term)}</button>`,
+                )
+                .join(" ")}</p>`,
+          )
+          .join("")
+      : '<p class="muted">Your searches already cover every word in this title.</p>';
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+async function addSearchTerm(button) {
+  button.disabled = true;
+  try {
+    await api(`searches/${button.dataset.searchId}/synonyms`, {
+      method: "POST",
+      body: JSON.stringify({ terms: [button.dataset.addTerm] }),
+    });
+    button.textContent = `✓ ${button.dataset.addTerm}`;
+    toast("Term added. Matching offers will be alerted from the next scan.");
+  } catch (error) {
+    button.disabled = false;
+    toast(error.message, true);
+  }
+}
 async function saveApplication(key, applied) {
   try {
     await api(`jobs/${encodeURIComponent(key)}/application`, {

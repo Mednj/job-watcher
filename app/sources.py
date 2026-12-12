@@ -187,7 +187,7 @@ async def fetch_jobs(client: httpx.AsyncClient, search: SearchInput, offset: int
     else:
         has_more, next_offset = len(jobs) >= 10, offset + 1
     return PageJobs(
-        [job for job in jobs if is_french_location(job.location) and job.matches(search)],
+        [job for job in jobs if is_french_location(job.location) and job.match_tier(search)],
         [job.key for job in jobs],
         has_more,
         next_offset,
