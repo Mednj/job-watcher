@@ -274,12 +274,14 @@ class Monitor:
             except Exception:  # Context is optional; never hold an alert back for it.
                 names = {}
             job["matched_searches"] = names.get(job["key"], [])
-            await personal_bot.send(format_message(job))
+            message_id = await personal_bot.send(format_message(job))
             self.store.delivery_sent(
                 job["user_id"], job["key"], (time.perf_counter() - start) * 1000
             )
             self.delivery_error.pop(job["user_id"], None)
             self.telegram_gate[job["user_id"]] = time.time() + 1.05
+            if job.get("priority"):
+                await personal_bot.pin(message_id)
         except DeliveryError as exc:
             delay = max(exc.retry_after or 0, min(3600, 2 ** min(job["attempts"] + 1, 10)))
             self.store.delivery_failed(job["user_id"], job["key"], str(exc), delay, exc.permanent)
