@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import httpx
 
 from app.config import Settings
+from app.health import HealthReporter
 from app.models import SOURCES, SearchInput
 from app.pacing import recovered, restricted
 from app.sources import SourceError, fetch_jobs
@@ -26,6 +27,8 @@ class Monitor:
         self.delivery_error = {}
         self.running = False
         self.telegram_gate = {}
+        self.health = HealthReporter(self)
+        self.sleep = asyncio.sleep
 
     async def start(self):
         self.client = httpx.AsyncClient(
@@ -41,6 +44,8 @@ class Monitor:
         self.running = True
         self.tasks = [asyncio.create_task(self.source_loop(source)) for source in SOURCES]
         self.tasks.append(asyncio.create_task(self.delivery_loop()))
+        if self.settings.health_alerts:
+            self.tasks.append(asyncio.create_task(self.health_loop()))
 
     async def stop(self):
         self.running = False
@@ -58,18 +63,27 @@ class Monitor:
         )
         start = time.perf_counter()
         try:
+            # Whether this search has a stored first page to catch up to. Without one
+            # (first scan, or the first after this upgrade) there is nothing to reach.
+            has_baseline = self.store.has_seen(search["id"], config.source)
             jobs = await self.fetcher(self.client, config)
             new = self.store.record_scan(
                 search["id"], config, jobs, (time.perf_counter() - start) * 1000
             )
-            if config.source == "linkedin":
-                pacing = self.store.source_pacing(config.source, self.settings.source_gap)
+            if new:
+                self.wake_delivery.set()
+            if has_baseline:
+                new += await self.read_more_pages(search, config, jobs)
+            raw_keys = getattr(jobs, "raw_keys", None)
+            if raw_keys is not None:
+                self.store.mark_seen(search["id"], config.source, raw_keys)
+            pacing = self.store.source_pacing(config.source, self.settings.source_gap)
+            # A restriction met on a further page keeps its cooldown and slower pacing.
+            if config.source == "linkedin" and pacing["cooldown_until"] <= time.time():
                 gap, successes = recovered(
                     pacing["gap_seconds"], pacing["successes"], self.settings.source_gap
                 )
                 self.store.save_source_pacing(config.source, gap, successes, 0)
-            if new:
-                self.wake_delivery.set()
         except SourceError as exc:
             current = self.store.search(search["id"])
             retry_after = exc.retry_after
@@ -87,12 +101,7 @@ class Monitor:
                 )
             # A platform restriction applies to all searches on that source.
             if retry_after:
-                ready = max(self.store.source_ready_at(config.source), time.time() + delay)
-                self.store.set_source_ready(config.source, ready)
-                if config.source == "linkedin" and exc.status_code == 429:
-                    pacing = self.store.source_pacing(config.source, self.settings.source_gap)
-                    gap = restricted(pacing["gap_seconds"], self.settings.source_gap)
-                    self.store.save_source_pacing(config.source, gap, 0, ready)
+                self.restrict_source(config.source, exc, delay)
             if config.source == "linkedin" and exc.status_code != 429:
                 pacing = self.store.source_pacing(config.source, self.settings.source_gap)
                 self.store.save_source_pacing(
@@ -125,6 +134,58 @@ class Monitor:
                     time.time() + self.source_status(config.source)["gap_seconds"],
                 ),
             )
+
+    def restrict_source(self, source, exc, delay):
+        ready = max(self.store.source_ready_at(source), time.time() + delay)
+        self.store.set_source_ready(source, ready)
+        if source == "linkedin" and exc.status_code == 429:
+            pacing = self.store.source_pacing(source, self.settings.source_gap)
+            gap = restricted(pacing["gap_seconds"], self.settings.source_gap)
+            self.store.save_source_pacing(source, gap, 0, ready)
+
+    async def read_more_pages(self, search, config, page):
+        """Keep reading result pages until reaching listings this search already saw.
+
+        Normally the first page already overlaps the previous scan and nothing more is
+        requested. After downtime, a restriction or a burst of publications, the first
+        page can be entirely new: then older pages may hold offers that were never seen.
+        Each extra request waits for the source's normal gap, so pacing is unchanged.
+        Errors on extra pages never fail the scan; the first page is already recorded.
+        """
+        new, pages, seen_now = 0, 1, set(getattr(page, "raw_keys", ()))
+        reached = self.store.seen_any(search["id"], config.source, seen_now)
+        while getattr(page, "has_more", False) and pages < self.settings.max_pages and not reached:
+            await self.sleep(self.source_status(config.source)["gap_seconds"])
+            start = time.perf_counter()
+            try:
+                page = await self.fetcher(self.client, config, page.next_offset)
+            except SourceError as exc:
+                if exc.retry_after:
+                    self.restrict_source(config.source, exc, max(1, exc.retry_after))
+                logger.warning("Stopped reading further pages; source=%s", config.source)
+                break
+            except Exception:
+                logger.error("Unexpected error on a further page; source=%s", config.source)
+                break
+            raw_keys = set(getattr(page, "raw_keys", ()))
+            if not raw_keys or raw_keys <= seen_now:
+                break  # Empty page, or the source ignored the offset.
+            seen_now |= raw_keys
+            pages += 1
+            reached = self.store.seen_any(search["id"], config.source, raw_keys)
+            found = self.store.record_scan(
+                search["id"], config, page, (time.perf_counter() - start) * 1000
+            )
+            if found:
+                new += found
+                self.wake_delivery.set()
+            self.store.mark_seen(search["id"], config.source, page.raw_keys)
+        if pages > 1:
+            logger.info(
+                "Read %s result pages; source=%s search id=%s new=%s",
+                pages, config.source, search["id"], new,
+            )
+        return new
 
     def source_status(self, source):
         pacing = (
@@ -160,21 +221,53 @@ class Monitor:
                 logger.error("Source worker error; source=%s", source)
             await asyncio.sleep(0.5)
 
+    def bot_for(self, user_id, telegram_token="", telegram_chat_id=""):
+        if not telegram_token and user_id == 1:
+            return self.telegram
+        return Telegram(
+            SimpleNamespace(
+                telegram_token=telegram_token,
+                telegram_chat_id=telegram_chat_id,
+                telegram_configured=bool(telegram_token and telegram_chat_id),
+            ),
+            self.telegram_client,
+        )
+
+    async def send_to_user(self, user_id, message):
+        """Send a service message; returns False (and retries later) on failure."""
+        row = self.store.db.execute(
+            "SELECT telegram_token,telegram_chat_id FROM users WHERE id=?", (user_id,)
+        ).fetchone()
+        if not row:
+            return False
+        if time.time() < self.telegram_gate.get(user_id, 0):
+            return False
+        try:
+            await self.bot_for(user_id, row["telegram_token"], row["telegram_chat_id"]).send(
+                message
+            )
+        except DeliveryError as exc:
+            logger.warning("Health message not delivered; user id=%s", user_id)
+            if exc.retry_after:
+                self.telegram_gate[user_id] = time.time() + exc.retry_after
+            return False
+        self.telegram_gate[user_id] = time.time() + 1.05
+        return True
+
+    async def health_loop(self):
+        while True:
+            await asyncio.sleep(60)
+            try:
+                await self.health.check()
+            except Exception:
+                logger.error("Health check error")
+
     async def deliver_one(self, job):
         start = time.perf_counter()
         user_id = job.get("user_id", 1)
         telegram_token = job.get("telegram_token", "")
         telegram_chat_id = job.get("telegram_chat_id", "")
-        personal_bot = self.telegram if not telegram_token and user_id == 1 else None
-        if personal_bot is None:
-            personal_bot = Telegram(
-                SimpleNamespace(
-                    telegram_token=telegram_token,
-                    telegram_chat_id=telegram_chat_id,
-                    telegram_configured=bool(telegram_token and telegram_chat_id),
-                ),
-                self.telegram_client,
-            )
+        personal_bot = self.bot_for(user_id, telegram_token, telegram_chat_id)
         try:
             await personal_bot.send(format_message(job))
             self.store.delivery_sent(

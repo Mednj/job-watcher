@@ -13,6 +13,13 @@ class Settings:
     public_origin: str = ""
     source_gap: float = 15
     http_timeout: float = 20
+    # Extra result pages read when a scan finds only unseen listings (e.g. after downtime).
+    max_pages: int = 5
+    # Telegram health alerts: failure/recovery messages and a daily status report.
+    health_alerts: bool = True
+    failure_alert_seconds: float = 600
+    daily_report_hour: int = 9
+    timezone: str = "Europe/Paris"
 
     @property
     def telegram_configured(self) -> bool:
@@ -29,4 +36,12 @@ class Settings:
             public_origin=os.getenv("APP_PUBLIC_ORIGIN", "").strip(),
             source_gap=max(15, float(os.getenv("SOURCE_REQUEST_GAP_SECONDS", "15"))),
             http_timeout=max(5, float(os.getenv("HTTP_TIMEOUT_SECONDS", "20"))),
+            max_pages=min(20, max(1, int(os.getenv("MAX_RESULT_PAGES", "5")))),
+            health_alerts=os.getenv("HEALTH_ALERTS", "on").strip().lower()
+            not in ("0", "off", "false", "no"),
+            failure_alert_seconds=max(
+                60, float(os.getenv("FAILURE_ALERT_MINUTES", "10")) * 60
+            ),
+            daily_report_hour=int(os.getenv("DAILY_REPORT_HOUR", "9")) % 24,
+            timezone=os.getenv("DAILY_REPORT_TIMEZONE", "Europe/Paris").strip() or "Europe/Paris",
         )

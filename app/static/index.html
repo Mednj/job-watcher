@@ -174,6 +174,7 @@
             ><button data-status="sent">Alerted</button
             ><button data-status="pending">Waiting to send</button
             ><button data-status="baseline">Previously skipped</button
+            ><button data-status="near_miss">Near misses</button
             ><button data-status="failed">Delivery failed</button
             ><button data-status="history">All history</button>
           </div>
@@ -530,6 +531,15 @@
         <p class="field-help">
           Comma-separated. Matches in the title, employer, or location are
           excluded.
+        </p>
+        <label
+          >Also match <span class="muted">(optional)</span
+          ><input id="search-synonyms" placeholder="SRE, platform engineer"
+        /></label>
+        <p class="field-help">
+          Comma-separated. A title containing any of these terms counts as a
+          full match. Common variants (engineer/ingénieur, plurals, H/F) are
+          already recognized.
         </p>
         <p class="info-note compact" id="contract-note">
           LinkedIn searches use French contract names as keywords; exact

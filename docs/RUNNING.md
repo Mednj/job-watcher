@@ -113,7 +113,8 @@ The app cannot guarantee being the first observer of a newly published job.
 
 Search intervals are 30–3600 seconds, default 60. Requests to each source have a
 global 15-second minimum gap across searches. Many searches can delay a check.
-Temporary source failures back off exponentially. HTTP 403/429/999 and upstream
+Temporary source failures back off exponentially, capped at ten minutes so a
+short outage cannot hide new offers for an hour. HTTP 403/429/999 and upstream
 rate limits apply a platform-wide cooldown; **Check now** respects that cooldown.
 Challenge pages and unexpected HTML are reported as errors, never zero results.
 LinkedIn also retains adaptive pacing across restarts. An HTTP 429 doubles its
@@ -130,6 +131,58 @@ Search intervals remain unchanged; pacing can delay their actual execution.
 This reduces repeated rate limiting but cannot guarantee LinkedIn access.
 No login sessions, CAPTCHA bypass, or proxy rotation are implemented. Public
 HTML endpoints may change or restrict automated access.
+
+### Reading past the first page
+
+LinkedIn, HelloWork and France Travail searches remember which listings each
+search has already seen. When a whole first page is new (after downtime, a
+cooldown, or a burst of publications), the watcher reads further pages until it
+reaches listings it already saw, up to `MAX_RESULT_PAGES` (default 5, max 20).
+Each extra page waits for the source's normal request gap, so pacing and
+cooldowns are unchanged; an error on an extra page never fails the scan. The
+first scan of a search, or after its keywords change, reads one page only.
+Other sources still read their first page only.
+
+### Matching and near misses
+
+Titles are matched against each search's keywords after normalizing accents,
+case, plurals, feminine forms (ingénieure, développeuse, administratrice) and
+gender markers such as H/F. Equivalent terms in `app/synonyms.json` count as
+the same word (ingénieur/engineer, DevOps/SRE, données/data, cloud/AWS/Azure,
+…). Edit that file to add a group; each search can also list its own
+**Also match** terms in the dashboard, and a title with any of them is a full
+match. Each listing gets a tier:
+
+- **Match**: every term or an equivalent is in the title. Normal alert.
+- **Possible match**: every subject term matches but the job type differs
+  ("Architecte Cloud" for "Ingénieur Cloud"), or at least two thirds of a
+  long query. Alerted immediately, labeled "Possible match".
+- **Near miss**: some subject term matches. Never alerted; listed under
+  **Near misses** in the radar. If a later scan or a new term makes it a
+  match, it is alerted then.
+
+On a near miss or possible match, **Relevant? Improve my search** suggests the
+title's uncovered words; one click adds a word to that search's Also match
+terms. Exclusions and contract filters apply before any tier. Only titles
+are scored, because list pages do not include descriptions.
+
+### Health alerts
+
+Each account with Telegram configured also receives service messages:
+
+- an alert when a source it monitors has failed for longer than
+  `FAILURE_ALERT_MINUTES` (default 10), or when checks are overdue that long
+  without any error (a stalled worker); cooldowns and normal pacing do not count;
+- one recovery message when that source works again;
+- a daily status report at `DAILY_REPORT_HOUR` (default 9) in
+  `DAILY_REPORT_TIMEZONE` (default Europe/Paris), with the number of new offers
+  and alerts in the last 24 hours and any source needing attention.
+
+Alert state is stored in the database, so restarts neither repeat an alert nor
+skip a recovery message. Known unavailable integrations (APEC, Glassdoor,
+Indeed, Monster) appear only in the daily report.
+Set `HEALTH_ALERTS=off` to disable all three. If Telegram itself is failing,
+these messages cannot be delivered; the dashboard still shows the error.
 
 Telegram delivery is sequential, spaced at least one second apart. Rate limits
 honor `retry_after`; transient failures retry with backoff. Invalid credentials

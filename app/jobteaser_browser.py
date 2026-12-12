@@ -295,7 +295,7 @@ async def fetch_browser(search):
         job
         for job in jobs
         if is_french_location(job.location)
-        and job.matches(search)
+        and job.match_tier(search)
         and (search.contract == "any" or normalize(job.contract) == normalize(search.contract))
         and (
             (normalize(search.location) == "france" and "france" in normalize(job.location))
