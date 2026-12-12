@@ -184,6 +184,14 @@ Indeed, Monster) appear only in the daily report.
 Set `HEALTH_ALERTS=off` to disable all three. If Telegram itself is failing,
 these messages cannot be delivered; the dashboard still shows the error.
 
+Each alert has three buttons: **Applied** marks the offer as applied, **Not
+relevant** tags it in the dashboard, and **Block company** adds the employer to
+your blocked recruiters. The watcher reads taps with short `getUpdates` polls
+every few seconds on a separate connection, so it never delays alerts. Only taps
+from the account's own chat are honored. This needs no webhook; if a bot already
+has a webhook set, Telegram refuses polling and the buttons do nothing. Set
+`TELEGRAM_BUTTONS=off` to send alerts without buttons.
+
 Telegram delivery is sequential, spaced at least one second apart. Rate limits
 honor `retry_after`; transient failures retry with backoff. Invalid credentials
 or rejected chat messages become failed alerts, visible in the dashboard.

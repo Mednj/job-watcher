@@ -9,6 +9,11 @@
     <!-- employer-catalog -->
     <script src="/static/app.js" defer></script>
     <script src="/static/tracking.js" defer></script>
+    <script src="/static/i18n.js" defer></script>
+    <link rel="manifest" href='/static/manifest.webmanifest' />
+    <link rel="icon" href='/static/icon.svg' type="image/svg+xml" />
+    <link rel="apple-touch-icon" href='/static/icon-192.png' />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
   </head>
   <body>
     <div class="shell">
@@ -40,6 +45,9 @@
           <button class="nav-item hidden" id="users-nav" data-page="users">
             <span>♙</span> Accounts
           </button>
+          <button class="nav-item" data-page="priority">
+            <span>★</span> Priority companies <b id="priority-count">0</b>
+          </button>
           <button class="nav-item" data-page="bans">
             <span>⊘</span> Blocked recruiters
           </button>
@@ -59,6 +67,9 @@
             <span id="worker-label">Connecting to your radar…</span></span
           ><span class="account-actions"
             ><span id="current-user"></span
+            ><button class="text-button" id="language-toggle" type="button" lang="fr">
+              Français
+            </button
             ><button
               class="text-button"
               id="theme-toggle"
@@ -105,19 +116,28 @@
               <strong id="kpi-latency">—</strong><span>Median alert time</span>
             </article>
           </div>
-          <div id="telegram-banner" class="banner">
+          <section id="telegram-banner" class="banner setup-guide" aria-labelledby="setup-guide-title">
             <span>↗</span>
             <div>
-              <strong>Make every new opportunity reach you.</strong>
-              <p>
-                Connect your Telegram bot to receive alerts as soon as a new
-                match is detected.
-              </p>
+              <strong id="setup-guide-title">Get your first alert in three steps</strong>
+              <ol class="setup-progress">
+                <li id="setup-step-search">
+                  <span class="step-mark"></span>
+                  <span>Create a search: a keyword, a place and a contract.</span>
+                  <button class="text-button" data-action="new-search">Create a search</button>
+                </li>
+                <li id="setup-step-telegram">
+                  <span class="step-mark"></span>
+                  <span>Connect Telegram so new offers reach your phone.</span>
+                  <button class="text-button" data-action="telegram">Connect Telegram</button>
+                </li>
+                <li id="setup-step-done">
+                  <span class="step-mark"></span>
+                  <span>Done: your radar checks every minute and alerts you first.</span>
+                </li>
+              </ol>
             </div>
-            <button class="secondary" data-action="telegram">
-              Connect Telegram
-            </button>
-          </div>
+          </section>
           <div class="feed-header">
             <div>
               <p class="eyebrow">THE LATEST ON YOUR RADAR</p>
@@ -329,6 +349,27 @@
             Only offers you confirmed as applied and explicitly added appear
             here. Update their status manually; Gmail sync is not connected.
           </p>
+        </section>
+        <section class="page" id="page-priority">
+          <div class="heading-row">
+            <div>
+              <h1>Priority companies</h1>
+              <p class="subtitle">
+                Offers from these employers are starred in the feed, jump the
+                alert queue, and arrive as a starred Telegram alert that is
+                pinned in your chat. Matching ignores case and accents.
+              </p>
+            </div>
+          </div>
+          <form id="priority-form">
+            <label
+              >Company name<input
+                id="priority-name"
+                maxlength="200"
+                required /></label
+            ><button class="primary" type="submit">Add priority company</button>
+          </form>
+          <div id="priority-companies"></div>
         </section>
         <section class="page" id="page-bans">
           <div class="heading-row">
