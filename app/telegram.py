@@ -16,8 +16,11 @@ def format_message(job):
     def escape(value):
         return html.escape(str(value)[:400])
 
+    # A possible match has every subject term but a different job type, or most of a
+    # long query; it is alerted at once but labeled so it can be judged quickly.
+    heading = "Possible match" if job.get("match_tier") == "possible" else "New job"
     return (
-        f"<b>New job · {escape(job['source'].title())}</b>\n\n"
+        f"<b>{heading} · {escape(job['source'].title())}</b>\n\n"
         f"<b>{escape(job['title'])}</b>\n"
         f"{escape(job['company'])}\n"
         f"📍 {escape(job['location'])}\n"
