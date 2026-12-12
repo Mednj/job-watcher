@@ -71,22 +71,52 @@ def format_message(job):
     )
 
 
+ACTIONS = {"a": "applied", "n": "not_relevant", "b": "block"}
+DONE_LABELS = {
+    "applied": "✓ Marked as applied",
+    "not_relevant": "✓ Marked not relevant",
+    "block": "✓ Company blocked",
+}
+
+
+def alert_buttons(job_id):
+    """Inline buttons under an alert. callback_data stays far below Telegram's 64 bytes."""
+    return {
+        "inline_keyboard": [[
+            {"text": "✓ Applied", "callback_data": f"a:{job_id}"},
+            {"text": "Not relevant", "callback_data": f"n:{job_id}"},
+            {"text": "Block company", "callback_data": f"b:{job_id}"},
+        ]]
+    }
+
+
+def parse_callback(data):
+    """('applied'|'not_relevant'|'block', job_id) or None for anything else."""
+    action, _, job_id = str(data or "").partition(":")
+    if action in ACTIONS and job_id.isdigit():
+        return ACTIONS[action], int(job_id)
+    return None
+
+
 class Telegram:
     def __init__(self, settings: Settings, client: httpx.AsyncClient):
         self.settings, self.client = settings, client
 
-    async def send(self, message):
+    async def send(self, message, buttons=None):
         if not self.settings.telegram_configured:
             raise DeliveryError("Telegram is not configured", permanent=True)
+        payload = {
+            "chat_id": self.settings.telegram_chat_id,
+            "text": message,
+            "parse_mode": "HTML",
+            "link_preview_options": {"is_disabled": True},
+        }
+        if buttons:
+            payload["reply_markup"] = buttons
         try:
             response = await self.client.post(
                 f"https://api.telegram.org/bot{self.settings.telegram_token}/sendMessage",
-                json={
-                    "chat_id": self.settings.telegram_chat_id,
-                    "text": message,
-                    "parse_mode": "HTML",
-                    "link_preview_options": {"is_disabled": True},
-                },
+                json=payload,
             )
         except httpx.HTTPError:
             # Never expose request URLs: the Telegram token is part of the URL.
@@ -108,3 +138,24 @@ class Telegram:
                 f"Telegram rejected delivery (HTTP {code})", permanent=code in (400, 401, 403, 404)
             )
         return body.get("result", {}).get("message_id")
+
+    async def call(self, method, payload, timeout=None):
+        """Best-effort Bot API call for buttons; returns the result or None, never raises."""
+        if not self.settings.telegram_configured:
+            return None
+        try:
+            response = await self.client.post(
+                f"https://api.telegram.org/bot{self.settings.telegram_token}/{method}",
+                json=payload,
+                **({"timeout": timeout} if timeout else {}),
+            )
+            body = response.json()
+        except (httpx.HTTPError, ValueError):
+            return None
+        return body.get("result") if isinstance(body, dict) and body.get("ok") else None
+
+    async def updates(self, offset=None):
+        payload = {"timeout": 0, "allowed_updates": ["callback_query"]}
+        if offset is not None:
+            payload["offset"] = offset
+        return await self.call("getUpdates", payload) or []
