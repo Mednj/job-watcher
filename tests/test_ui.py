@@ -751,3 +751,28 @@ def test_headline_numbers_opened_filter_and_search_form_helpers(page):
     assert page.locator("#search-all-boards").is_checked() is False
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_same_offer_on_several_boards_shows_as_one_card(page):
+    now = time.time()
+    base = {"title": "Alternant DevOps", "company": "Orange", "location": "Paris",
+            "contract": "Alternance", "error": None, "applied": False, "published_label": "",
+            "fingerprint": "alternant devops|orange|paris"}
+    jobs = [
+        {**base, "key": "hellowork:9", "source": "hellowork", "status": "duplicate",
+         "first_seen": now - 60, "url": "https://www.hellowork.com/fr-fr/emplois/9.html"},
+        {**base, "key": "linkedin:1", "source": "linkedin", "status": "sent",
+         "first_seen": now - 600, "url": "https://www.linkedin.com/jobs/view/1"},
+        {**base, "key": "linkedin:2", "source": "linkedin", "status": "sent",
+         "first_seen": now - 900, "url": "https://www.linkedin.com/jobs/view/2"},
+    ]
+    page.route("**/api/jobs?*", lambda route: route.fulfill(json=jobs))
+    page.reload()
+    page.locator(".also-on").wait_for()
+    cards = page.locator("#jobs .job")
+    # LinkedIn 1 leads (found first), HelloWork is folded in; LinkedIn 2 stays separate.
+    assert cards.count() == 2
+    first = cards.nth(0)
+    assert first.locator("h3 a").get_attribute("href") == "https://www.linkedin.com/jobs/view/1"
+    assert first.locator(".also-on").inner_text() == "Also on HelloWork"
+    assert page.locator("#feed-count").inner_text() == "2"

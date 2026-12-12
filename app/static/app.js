@@ -278,7 +278,7 @@ function empty(title, description, action = true) {
   return `<div class="empty"><div class="empty-mark">◎</div><h3>${title}</h3><p>${description}</p>${action ? '<button class="primary" data-action="new-search">＋ Create your first search</button>' : ""}</div>`;
 }
 function renderJobs() {
-  $("feed-count").textContent = state.jobs.length;
+  $("feed-count").textContent = groupAcrossBoards(state.jobs).length;
   if (!state.jobs.length) {
     $("jobs").innerHTML = state.status?.searches.length
       ? empty(
@@ -298,13 +298,14 @@ function renderJobs() {
     sent: ["Alert delivered", ""],
     failed: ["Delivery failed", "warning"],
     near_miss: ["Near miss · not alerted", "idle"],
+    duplicate: ["Already alerted from another board", "idle"],
   };
   const now = Date.now() / 1000;
   const newCount = state.jobs.filter((job) => isNewJob(job)).length;
   $("feed-new-count").textContent = `${newCount} new`;
   $("feed-new-count").classList.toggle("hidden", !newCount);
-  $("jobs").innerHTML = state.jobs
-    .map((job) => {
+  $("jobs").innerHTML = groupAcrossBoards(state.jobs)
+    .map(({ job, others }) => {
       const badge = badges[job.status] || ["Unknown", "idle"];
       const possible =
         job.match_tier === "possible"
@@ -322,9 +323,28 @@ function renderJobs() {
       const matched = (job.matched_searches || []).length
         ? `<span class="job-search" title="Matched by your saved search">⌕ ${esc(job.matched_searches.join(", "))}</span>`
         : "";
-      return `<article class="job${job.applied ? " applied" : ""}${newTag ? " is-new" : ""}">${logo(job.source)}<div class="job-main"><h3><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(job.title)}</a>${newTag}${freshTag}${possible}</h3><div class="job-meta"><span class="job-company">${esc(job.company)}</span><span>⌖ ${esc(job.location)}</span>${job.contract ? `<span class="job-contract">${esc(job.contract)}</span>` : ""}<span>${esc(sourceName(job.source))}</span>${job.published_label ? `<span>Published ${esc(job.published_label)}</span>` : ""}${matched}</div>${job.error ? `<p class="search-error">${esc(job.error)}</p>` : ""}${feedback}${job.applied ? `<button class="text-button" data-track-offer="${esc(job.key)}">${job.tracked ? "View progress" : "Track application"}</button>` : ""}</div><div class="job-right">${job.applied ? '<div class="application-status"><span>✓ Applied</span><span aria-hidden="true">·</span><button aria-label="Undo applied" data-job-undo="' + esc(job.key) + '">Undo</button></div>' : `<span class="badge ${badge[1]}">${badge[0]}</span>`}<small>Found ${esc(age(job.first_seen))}</small><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">View & apply ↗</a></div></article>`;
+      return `<article class="job${job.applied ? " applied" : ""}${newTag ? " is-new" : ""}">${logo(job.source)}<div class="job-main"><h3><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(job.title)}</a>${newTag}${freshTag}${possible}</h3><div class="job-meta"><span class="job-company">${esc(job.company)}</span><span>⌖ ${esc(job.location)}</span>${job.contract ? `<span class="job-contract">${esc(job.contract)}</span>` : ""}<span>${esc(sourceName(job.source))}</span>${job.published_label ? `<span>Published ${esc(job.published_label)}</span>` : ""}${matched}</div>${others.length ? `<p class="also-on">Also on ${others.map((other) => `<a data-job-open="${esc(other.key)}" href="${esc(safeJobUrl(other.url))}" target="_blank" rel="noopener noreferrer">${esc(sourceName(other.source))}</a>`).join(", ")}</p>` : ""}${job.error ? `<p class="search-error">${esc(job.error)}</p>` : ""}${feedback}${job.applied ? `<button class="text-button" data-track-offer="${esc(job.key)}">${job.tracked ? "View progress" : "Track application"}</button>` : ""}</div><div class="job-right">${job.applied ? '<div class="application-status"><span>✓ Applied</span><span aria-hidden="true">·</span><button aria-label="Undo applied" data-job-undo="' + esc(job.key) + '">Undo</button></div>' : `<span class="badge ${badge[1]}">${badge[0]}</span>`}<small>Found ${esc(age(job.first_seen))}</small><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">View & apply ↗</a></div></article>`;
     })
     .join("");
+}
+// F3: one card per offer across boards. The earliest-found copy leads (that is the
+// one that was alerted); copies on other boards are listed as "Also on" links.
+// Two postings on the same board stay separate: they can be two real openings.
+function groupAcrossBoards(jobs) {
+  const groups = [], byPrint = new Map();
+  for (const job of jobs) {
+    const group = job.fingerprint && byPrint.get(job.fingerprint);
+    if (group && !group.some((item) => item.source === job.source)) group.push(job);
+    else {
+      const fresh = [job];
+      groups.push(fresh);
+      if (job.fingerprint && !group) byPrint.set(job.fingerprint, fresh);
+    }
+  }
+  return groups.map((group) => {
+    const lead = group.reduce((a, b) => (b.first_seen < a.first_seen ? b : a));
+    return { job: lead, others: group.filter((item) => item !== lead) };
+  });
 }
 function pacingDescription(source) {
   const pacing = state.status.sources.find((x) => x.source === source);

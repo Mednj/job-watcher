@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 
 from app.auth import hash_password, session_hash, verify_password
+from app.dedupe import fingerprint, payload_fingerprint
 from app.matching import suggestions
 from app.models import Job, SearchInput, normalize
 from app.publication import publication_sort_time
@@ -44,6 +45,7 @@ class Store:
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
         self.db.create_function("normalize_company", 1, normalize, deterministic=True)
+        self.db.create_function("job_fingerprint", 1, payload_fingerprint, deterministic=True)
         self.db.create_function(
             "publication_sort_time", 2, publication_sort_time, deterministic=True
         )
@@ -192,6 +194,12 @@ class Store:
             )
         if "opened_at" not in user_state_columns:
             self.db.execute("ALTER TABLE user_job_state ADD COLUMN opened_at REAL")
+        job_columns = {row[1] for row in self.db.execute("PRAGMA table_info(jobs)")}
+        if "fingerprint" not in job_columns:
+            # One-time backfill so offers found before this change still group together.
+            self.db.execute("ALTER TABLE jobs ADD COLUMN fingerprint TEXT")
+            self.db.execute("UPDATE jobs SET fingerprint=job_fingerprint(payload)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS jobs_fingerprint ON jobs(fingerprint)")
         if "last_seen" not in user_state_columns:
             self.db.execute(
                 "ALTER TABLE user_job_state ADD COLUMN last_seen REAL NOT NULL DEFAULT 0"
@@ -547,6 +555,22 @@ class Store:
                 (source, timestamp),
             )
 
+    DUPLICATE_WINDOW = 30 * 86400
+
+    def _alerted_elsewhere(self, user_id, job, now):
+        """True when this account was already alerted about the same offer on another board."""
+        key = fingerprint(job.title, job.company, job.location)
+        if not key:
+            return False
+        return bool(self.db.execute(
+            "SELECT 1 FROM jobs JOIN user_job_state state ON state.job_key=jobs.key "
+            # Only across boards: two postings with the same title on one board can be
+            # two real openings, and missing one is worse than a second alert.
+            "WHERE jobs.fingerprint=? AND jobs.source!=? AND state.user_id=? "
+            "AND state.status IN ('pending','sent','failed') AND state.detected_at>=? LIMIT 1",
+            (key, job.source, user_id, now - self.DUPLICATE_WINDOW),
+        ).fetchone())
+
     def record_scan(self, search_id, config: SearchInput, jobs: list[Job], duration_ms: float):
         current = self.search(search_id)
         # Ignore a result if its search was deleted, paused or changed while the request ran.
@@ -572,8 +596,8 @@ class Store:
         with self.db:
             for job in jobs:
                 self.db.execute(
-                    "INSERT OR IGNORE INTO jobs(key,source,payload,first_seen,last_seen,status) "
-                    "VALUES (?,?,?,?,?,?)",
+                    "INSERT OR IGNORE INTO jobs(key,source,payload,first_seen,last_seen,status,"
+                    "fingerprint) VALUES (?,?,?,?,?,?,?)",
                     (
                         job.key,
                         job.source,
@@ -581,12 +605,17 @@ class Store:
                         now,
                         now,
                         "pending",
+                        fingerprint(job.title, job.company, job.location),
                     ),
                 )
                 # Alert and application state belongs to a user, even when the listing
                 # itself was already found by another user's search.
                 # Near misses are kept for the dashboard but never alerted.
                 tier = tiers[job.key]
+                status = "near_miss" if tier == "near" else "pending"
+                if status == "pending" and self._alerted_elsewhere(current["user_id"], job, now):
+                    # Same offer already alerted from another board: keep the earliest alert.
+                    status = "duplicate"
                 state_cursor = self.db.execute(
                     "INSERT OR IGNORE INTO user_job_state "
                     "(user_id,job_key,status,detected_at,last_seen,match_tier) "
@@ -594,14 +623,14 @@ class Store:
                     (
                         current["user_id"],
                         job.key,
-                        "near_miss" if tier == "near" else "pending",
+                        status,
                         now,
                         now,
                         tier,
                     ),
                 )
                 if state_cursor.rowcount:
-                    new_count += tier != "near"
+                    new_count += status == "pending"
                 else:
                     # A near miss that now matches (e.g. a newly added term, or another
                     # search) is alerted; a possible match confirmed as strong is relabeled.
@@ -623,8 +652,13 @@ class Store:
                         (now, current["user_id"], job.key),
                     )
                 self.db.execute(
-                    "UPDATE jobs SET last_seen=?,payload=? WHERE key=?",
-                    (now, json.dumps(job.to_dict(), ensure_ascii=False), job.key),
+                    "UPDATE jobs SET last_seen=?,payload=?,fingerprint=? WHERE key=?",
+                    (
+                        now,
+                        json.dumps(job.to_dict(), ensure_ascii=False),
+                        fingerprint(job.title, job.company, job.location),
+                        job.key,
+                    ),
                 )
                 self.db.execute(
                     "INSERT OR IGNORE INTO search_jobs VALUES (?,?)", (search_id, job.key)
@@ -802,7 +836,8 @@ class Store:
             )
         where = " WHERE " + " AND ".join(clauses) if clauses else ""
         rows = self.db.execute(
-            "SELECT jobs.key,jobs.source,jobs.payload,state.detected_at AS first_seen,"
+            "SELECT jobs.key,jobs.source,jobs.payload,jobs.fingerprint,"
+            "state.detected_at AS first_seen,"
             "publication_sort_time(jobs.payload,jobs.last_seen) AS publication_sort_at,"
             "state.last_seen,"
             "state.status,state.attempts,state.next_attempt,state.sent_at,state.delivery_ms,"

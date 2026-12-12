@@ -1503,3 +1503,5 @@ button.health-chip { cursor: pointer; }
   .kpis { grid-template-columns: 1fr 1fr; }
 }
 .platform-picker label[hidden] { display: none; }
+.also-on { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
+.also-on a { color: var(--mint); text-decoration: none; }
