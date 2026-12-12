@@ -27,6 +27,8 @@ RESTRICTED = {
     "jobteaser": "JobTeaser currently blocks public monitoring with a security check",
     "monster": "Monster currently blocks public monitoring with a security check",
 }
+# Placeholders with no working integration (JobTeaser has a browser-session path).
+UNAVAILABLE = tuple(source for source in RESTRICTED if source != "jobteaser")
 
 
 def parse_wttj(payload):
