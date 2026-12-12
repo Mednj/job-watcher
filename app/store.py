@@ -10,6 +10,13 @@ from app.auth import hash_password, session_hash, verify_password
 from app.models import Job, SearchInput, normalize
 from app.publication import publication_sort_time
 
+# Ordinary failures (timeouts, HTTP 5xx, parser errors) retry within ten minutes so a
+# transient outage cannot hide new offers for an hour. Explicit restrictions such as
+# HTTP 429 with Retry-After still wait as long as the platform asks.
+FAILURE_BACKOFF_CAP_SECONDS = 600
+# Raw listing keys kept per search and source to recognize where the last scan ended.
+SEEN_RETENTION_SECONDS = 14 * 86400
+
 
 class Store:
     # Only the owning account's linked searches can authorize an old queued offer.
@@ -133,7 +140,23 @@ class Store:
             );
             CREATE INDEX IF NOT EXISTS application_events_job
                 ON application_events(user_id,job_key,id);
+            CREATE TABLE IF NOT EXISTS search_seen (
+                search_id INTEGER NOT NULL REFERENCES searches(id) ON DELETE CASCADE,
+                source TEXT NOT NULL, job_key TEXT NOT NULL, seen_at REAL NOT NULL,
+                PRIMARY KEY(search_id, source, job_key)
+            );
+            CREATE TABLE IF NOT EXISTS health_alerts (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                source TEXT NOT NULL, kind TEXT NOT NULL, since REAL NOT NULL,
+                alerted_at REAL NOT NULL, PRIMARY KEY(user_id, source)
+            );
+            CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
+        if "failing_since" not in {
+            row[1] for row in self.db.execute("PRAGMA table_info(search_sources)")
+        }:
+            self.db.execute("ALTER TABLE search_sources ADD COLUMN failing_since REAL")
+            self.db.commit()
         if not self.db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
             # The pre-multi-user access token becomes the initial admin password.
             # If local development has no token, localhost API access uses this admin implicitly.
@@ -190,7 +213,9 @@ class Store:
                 config = SearchInput.model_validate(json.loads(row["config"]))
                 for source in config.sources:
                     self.db.execute(
-                        "INSERT OR IGNORE INTO search_sources VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT OR IGNORE INTO search_sources(search_id,source,initialized,"
+                        "next_check,last_check,last_success,last_duration_ms,last_count,"
+                        "last_new,failures,error) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                         (
                             row["id"],
                             source,
@@ -457,9 +482,12 @@ class Store:
                 )
             self.db.execute(
                 "UPDATE search_sources SET initialized=CASE WHEN ? THEN 0 ELSE initialized END,"
-                "next_check=0,failures=0,error=NULL WHERE search_id=?",
+                "next_check=0,failures=0,error=NULL,failing_since=NULL WHERE search_id=?",
                 (changed, search_id),
             )
+            if changed:
+                # Listings seen under the old criteria are not a catch-up boundary.
+                self.db.execute("DELETE FROM search_seen WHERE search_id=?", (search_id,))
         return self.search(search_id, user_id)
 
     def delete_search(self, search_id, user_id=1):
@@ -566,8 +594,8 @@ class Store:
                 )
             self.db.execute(
                 "UPDATE search_sources SET initialized=1,last_check=?,last_success=?,next_check=?,"
-                "last_duration_ms=?,last_count=?,last_new=?,failures=0,error=NULL "
-                "WHERE search_id=? AND source=?",
+                "last_duration_ms=?,last_count=?,last_new=?,failures=0,error=NULL,"
+                "failing_since=NULL WHERE search_id=? AND source=?",
                 (
                     now,
                     now,
@@ -590,15 +618,101 @@ class Store:
             return 60
         failures = current["failures"] + 1
         delay = max(
-            retry_after or 0, min(3600, current["interval_seconds"] * 2 ** min(failures, 6))
+            retry_after or 0,
+            min(FAILURE_BACKOFF_CAP_SECONDS, current["interval_seconds"] * 2 ** min(failures, 6)),
         )
         with self.db:
             self.db.execute(
-                "UPDATE search_sources SET last_check=?,next_check=?,failures=?,error=? "
-                "WHERE search_id=? AND source=?",
-                (time.time(), time.time() + delay, failures, error, search_id, source),
+                "UPDATE search_sources SET last_check=?,next_check=?,failures=?,error=?,"
+                "failing_since=COALESCE(failing_since,?) WHERE search_id=? AND source=?",
+                (
+                    time.time(),
+                    time.time() + delay,
+                    failures,
+                    error,
+                    time.time(),
+                    search_id,
+                    source,
+                ),
             )
         return delay
+
+    def seen_any(self, search_id, source, keys):
+        """True when an earlier scan of this search already listed any of these keys."""
+        keys = list(keys)
+        for start in range(0, len(keys), 500):
+            chunk = keys[start : start + 500]
+            if self.db.execute(
+                "SELECT 1 FROM search_seen WHERE search_id=? AND source=? AND job_key IN ("
+                + ",".join("?" * len(chunk))
+                + ") LIMIT 1",
+                (search_id, source, *chunk),
+            ).fetchone():
+                return True
+        return False
+
+    def has_seen(self, search_id, source):
+        return bool(
+            self.db.execute(
+                "SELECT 1 FROM search_seen WHERE search_id=? AND source=? LIMIT 1",
+                (search_id, source),
+            ).fetchone()
+        )
+
+    def mark_seen(self, search_id, source, keys):
+        now = time.time()
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO search_seen VALUES (?,?,?,?) ON CONFLICT(search_id,source,job_key) "
+                "DO UPDATE SET seen_at=excluded.seen_at",
+                [(search_id, source, key, now) for key in keys],
+            )
+            self.db.execute(
+                "DELETE FROM search_seen WHERE search_id=? AND source=? AND seen_at<?",
+                (search_id, source, now - SEEN_RETENTION_SECONDS),
+            )
+
+    def health_alerts(self, user_id):
+        return {
+            row["source"]: dict(row)
+            for row in self.db.execute("SELECT * FROM health_alerts WHERE user_id=?", (user_id,))
+        }
+
+    def save_health_alert(self, user_id, source, kind, since):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO health_alerts VALUES (?,?,?,?,?) ON CONFLICT(user_id,source) "
+                "DO UPDATE SET kind=excluded.kind,since=excluded.since,"
+                "alerted_at=excluded.alerted_at",
+                (user_id, source, kind, since, time.time()),
+            )
+
+    def clear_health_alert(self, user_id, source):
+        with self.db:
+            self.db.execute(
+                "DELETE FROM health_alerts WHERE user_id=? AND source=?", (user_id, source)
+            )
+
+    def get_state(self, key, default=None):
+        row = self.db.execute("SELECT value FROM app_state WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set_state(self, key, value):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO app_state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
+                "value=excluded.value",
+                (key, str(value)),
+            )
+
+    def activity_since(self, user_id, since):
+        """New offers found and alerts sent for one account since a timestamp."""
+        row = self.db.execute(
+            "SELECT count(*), sum(status='sent' AND sent_at>=?) FROM user_job_state "
+            "WHERE user_id=? AND detected_at>=?",
+            (since, user_id, since),
+        ).fetchone()
+        return {"found": row[0] or 0, "sent": row[1] or 0}
 
     @staticmethod
     def decode_job(row):

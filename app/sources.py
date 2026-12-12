@@ -18,6 +18,25 @@ class SourceError(Exception):
         self.status_code = status_code
 
 
+class PageJobs(list):
+    """Matching jobs from one result page, plus what pagination needs.
+
+    `raw_keys` lists every listing on the page before location/keyword filtering,
+    so the monitor can tell whether it has reached listings it already scanned.
+    Plain lists (e.g. single-page integrations) simply mean "no further pages".
+    """
+
+    def __init__(self, jobs=(), raw_keys=(), has_more=False, next_offset=None):
+        super().__init__(jobs)
+        self.raw_keys = list(raw_keys)
+        self.has_more = has_more
+        self.next_offset = next_offset
+
+
+# Sources whose search results can be read beyond the first page.
+PAGINATED_SOURCES = ("linkedin", "hellowork", "francetravail")
+
+
 def restriction_delay(value):
     """Retry-After supports both whole seconds and an HTTP date."""
     if value.isdigit():
@@ -98,7 +117,7 @@ def parse_hellowork(html: str) -> list[Job]:
     return list(jobs.values())
 
 
-def search_url(search: SearchInput) -> str:
+def search_url(search: SearchInput, offset: int = 0) -> str:
     if search.source == "linkedin":
         # LinkedIn guest results expose employment categories, not French legal contracts.
         # Use the requested French contract as a search term rather than mislabel full-time CDI.
@@ -114,7 +133,7 @@ def search_url(search: SearchInput) -> str:
             "location": search.location,
             "sortBy": "DD",
             "f_TPR": "r86400",
-            "start": "0",
+            "start": str(offset),
         }
         if search.experience != "any":
             params["f_E"] = "1,2" if search.experience == "entry" else "3,4,5,6"
@@ -128,16 +147,22 @@ def search_url(search: SearchInput) -> str:
         params["e"] = (
             ["deb", "0-1y"] if search.experience == "entry" else ["2-3y", "4-5y", "6-10y", "gt10y"]
         )
+    if offset:
+        # HelloWork pages are 1-based; offset counts pages already read.
+        params["p"] = offset + 1
     return "https://www.hellowork.com/fr-fr/emploi/recherche.html?" + urlencode(params, doseq=True)
 
 
-async def fetch_jobs(client: httpx.AsyncClient, search: SearchInput) -> list[Job]:
+async def fetch_jobs(client: httpx.AsyncClient, search: SearchInput, offset: int = 0):
+    """Fetch one result page. `offset` is the value a previous page's `next_offset` gave."""
     if search.source not in ("linkedin", "hellowork"):
         from app.providers import fetch_extended
 
+        if search.source == "francetravail":
+            return await fetch_extended(client, search, offset)
         return await fetch_extended(client, search)
     try:
-        response = await client.get(search_url(search))
+        response = await client.get(search_url(search, offset))
     except httpx.HTTPError:
         raise SourceError("Source request failed or timed out") from None
     if response.status_code in (403, 429, 999):
@@ -148,9 +173,22 @@ async def fetch_jobs(client: httpx.AsyncClient, search: SearchInput) -> list[Job
             status_code=response.status_code,
         )
     if response.status_code != 200:
+        if offset and response.status_code in (400, 404, 410):
+            # Past the last page: some boards answer with an error instead of an empty page.
+            return PageJobs()
         raise SourceError(f"Source returned HTTP {response.status_code}")
     # HTTPX honors charset declarations; both live sources currently return UTF-8 HTML.
     html = response.content.decode("utf-8", errors="replace")
     parser = parse_linkedin if search.source == "linkedin" else parse_hellowork
     jobs = await asyncio.to_thread(parser, html)
-    return [job for job in jobs if is_french_location(job.location) and job.matches(search)]
+    if search.source == "linkedin":
+        # Guest result pages hold up to 10 cards and are addressed by card offset.
+        has_more, next_offset = len(jobs) >= 10, offset + len(jobs)
+    else:
+        has_more, next_offset = len(jobs) >= 10, offset + 1
+    return PageJobs(
+        [job for job in jobs if is_french_location(job.location) and job.matches(search)],
+        [job.key for job in jobs],
+        has_more,
+        next_offset,
+    )
