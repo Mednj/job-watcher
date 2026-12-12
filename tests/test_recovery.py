@@ -4,7 +4,7 @@ import httpx
 import pytest
 
 from app.config import Settings
-from app.health import HealthReporter, daily_message
+from app.health import HealthReporter, daily_event
 from app.models import Job, SearchInput
 from app.monitor import Monitor
 from app.providers import fetch_extended
@@ -207,7 +207,7 @@ async def test_past_the_last_page_is_empty_not_an_error():
             await fetch_jobs(client, config("hellowork"))
 
 
-# --- Fix 1: Telegram health alerts ----------------------------------------------------
+# --- Fix 1: health monitoring (events for admins, never users' Telegram) -------------
 
 
 @pytest.fixture
@@ -216,78 +216,113 @@ def telegram(store):
     return store
 
 
-def reporter(store, sent, settings=None, fetcher=None):
+def reporter(store, settings=None, fetcher=None):
     monitor = Monitor(store, settings or Settings(daily_report_hour=23), fetcher=fetcher)
-
-    async def capture(user_id, message):
-        sent.append(message)
-        return True
-
-    monitor.send_to_user = capture
     return monitor, HealthReporter(monitor)
+
+
+def kinds(events):
+    return [(event["kind"], event["source"]) for event in events]
 
 
 async def failing(client, search, offset=0):
     raise SourceError("Source returned HTTP 503")
 
 
-async def test_failure_alert_after_threshold_once_then_recovery(telegram, clock):
+async def test_health_never_messages_user_telegram(telegram, clock):
     store = telegram
     search = store.add_search(config(interval_seconds=60))
-    sent = []
-    monitor, health = reporter(store, sent, fetcher=failing)
+    requests = []
+
+    def handler(request):
+        requests.append(request)
+        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+
+    monitor, health = reporter(store, Settings(daily_report_hour=0), failing)
+    monitor.telegram_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    health.started_at = clock[0]
+    await monitor.scan(search)
+    clock[0] += 3600
+    published = await health.check()
+    assert {kind for kind, _ in kinds(published)} == {"source_failing", "daily_summary"}
+    assert requests == []
+    assert not hasattr(monitor, "send_to_user")
+    await monitor.telegram_client.aclose()
+
+
+async def test_failure_event_after_threshold_once_then_recovery(telegram, clock):
+    store = telegram
+    search = store.add_search(config(interval_seconds=60))
+    monitor, health = reporter(store, fetcher=failing)
     health.started_at = clock[0]
     await monitor.scan(search)
     assert await health.check() == []  # A single failure is not yet an outage.
     clock[0] += 601
-    assert await health.check() == [(1, "failure", "linkedin")]
-    assert "LinkedIn checks are failing" in sent[0] and "HTTP 503" in sent[0]
+    published = await health.check()
+    assert kinds(published) == [("source_failing", "linkedin")]
+    assert published[0]["severity"] == "critical"
+    assert "LinkedIn checks are failing" == published[0]["title"]
+    assert "HTTP 503" in published[0]["detail"]
     clock[0] += 600
     await monitor.scan(search)
     assert await health.check() == []  # Not repeated while the outage lasts.
 
-    # Alert state survives a restart, so recovery is still announced.
+    # Incident state survives a restart, so the recovery is still recorded.
     path = store.db.execute("PRAGMA database_list").fetchone()[2]
     restarted = Store(path)
-    monitor, health = reporter(restarted, sent, fetcher=Board(10))
+    monitor, health = reporter(restarted, fetcher=Board(10))
     await monitor.scan(restarted.search(search["id"]))
-    assert await health.check() == [(1, "recovery", "linkedin")]
-    assert "LinkedIn has recovered" in sent[-1] and "20 min" in sent[-1]
+    published = await health.check()
+    assert kinds(published) == [("source_recovered", "linkedin")]
+    assert "20 min" in published[0]["detail"]
     assert await health.check() == []
+    stream = restarted.monitor_events()
+    assert [e["kind"] for e in stream] == ["source_recovered", "source_failing"]
+    assert [e["kind"] for e in restarted.monitor_events(after=stream[1]["id"])] == [
+        "source_recovered"
+    ]
     restarted.close()
 
 
-async def test_short_failure_sends_nothing(telegram, clock):
-    store = telegram
+async def test_issues_are_merged_across_accounts(store, clock):
+    alice = store.add_user("alice", "alice-test-password")
+    first = store.add_search(config())
+    second = store.add_search(config(), alice["id"])
+    monitor, health = reporter(store, fetcher=failing)
+    health.started_at = clock[0]
+    await monitor.scan(first)
+    await monitor.scan(second)
+    clock[0] += 700
+    published = await health.check()
+    assert kinds(published) == [("source_failing", "linkedin")]
+    assert "all searches" in published[0]["detail"]
+
+
+async def test_short_failure_records_nothing(store, clock):
     search = store.add_search(config())
-    sent = []
-    monitor, health = reporter(store, sent, fetcher=failing)
+    monitor, health = reporter(store, fetcher=failing)
     await monitor.scan(search)
     clock[0] += 120
     monitor.fetcher = Board(10)
     await monitor.scan(search)
     clock[0] += 600
-    assert await health.check() == [] and sent == []
+    assert await health.check() == []
 
 
-async def test_stalled_checks_are_reported(telegram, clock):
-    store = telegram
+async def test_stalled_checks_are_reported(store, clock):
     store.add_search(config(interval_seconds=60))
-    sent = []
-    monitor, health = reporter(store, sent)
+    monitor, health = reporter(store)
     health.started_at = clock[0]
     clock[0] += 300
     assert await health.check() == []
     clock[0] += 400  # Overdue for over ten minutes without any recorded error.
-    assert await health.check() == [(1, "failure", "linkedin")]
-    assert "stalled" in sent[0]
+    published = await health.check()
+    assert kinds(published) == [("source_stalled", "linkedin")]
 
 
-async def test_cooldown_is_not_a_stall(telegram, clock):
-    store = telegram
+async def test_cooldown_is_not_a_stall(store, clock):
     store.add_search(config(interval_seconds=60))
-    sent = []
-    monitor, health = reporter(store, sent)
+    _, health = reporter(store)
     health.started_at = clock[0]
     store.save_source_pacing("linkedin", 30, 0, clock[0] + 3600)
     store.set_source_ready("linkedin", clock[0] + 3600)
@@ -295,89 +330,95 @@ async def test_cooldown_is_not_a_stall(telegram, clock):
     assert await health.check() == []
 
 
-async def test_paused_searches_and_known_unavailable_sources_are_ignored(telegram, clock):
-    store = telegram
+async def test_paused_searches_and_known_unavailable_sources_are_ignored(store, clock):
     store.add_search(config(enabled=False))
     restricted = store.add_search(config("apec"))
     store.record_failure(restricted["id"], "APEC unavailable", 3600, "apec")
-    sent = []
-    _, health = reporter(store, sent)
+    _, health = reporter(store)
     health.started_at = clock[0]
     clock[0] += 7200
     assert await health.check() == []
 
 
-async def test_daily_report_once_per_day(telegram, clock):
-    store = telegram
+async def test_daily_summary_once_per_day(store, clock):
     search = store.add_search(config())
-    sent = []
-    monitor, health = reporter(store, sent, Settings(daily_report_hour=0), Board(10))
+    monitor, health = reporter(store, Settings(daily_report_hour=0), Board(10))
     await monitor.scan(search)
-    result = await health.check()
-    assert result == [(1, "daily", None)]
-    assert "all 1 sources OK" in sent[0] and "10 new offers found" in sent[0]
+    published = await health.check()
+    assert kinds(published) == [("daily_summary", None)]
+    assert published[0]["title"] == "Daily check: all 1 sources OK"
+    assert "10 new offers found" in published[0]["detail"]
     assert await health.check() == []
     clock[0] += 86400
-    assert (1, "daily", None) in await health.check()
+    assert ("daily_summary", None) in kinds(await health.check())
 
 
-async def test_daily_report_lists_problems(telegram, clock):
-    store = telegram
+async def test_daily_summary_lists_problems(store, clock):
     search = store.add_search(config(sources=["linkedin", "hellowork", "apec"]))
-    sent = []
-    monitor, health = reporter(store, sent, Settings(daily_report_hour=0), failing)
+    monitor, health = reporter(store, Settings(daily_report_hour=0), failing)
     health.started_at = clock[0]
     await monitor.scan({**search, "source": "linkedin"})
     clock[0] += 3600
     monitor.fetcher = Board(10)
     await monitor.scan({**search, "source": "hellowork"})
-    message = daily_message(
-        store, monitor, 1, clock[0], 600, health.started_at
-    )
-    assert "1 of 2 sources need attention" in message
-    assert "LinkedIn: failing for 1 h" in message
-    assert "Not monitorable right now: APEC" in message
+    event = daily_event(store, monitor, clock[0], 600, health.started_at)
+    assert event["title"] == "Daily check: 1 of 2 sources need attention"
+    assert "LinkedIn (failing for 1 h)" in event["detail"]
+    assert event["severity"] == "warning"
 
 
-async def test_users_without_telegram_are_skipped(store, clock):
+async def test_sinks_receive_events_and_a_failing_sink_is_contained(store, clock):
     search = store.add_search(config())
-    sent = []
-    monitor, health = reporter(store, sent, Settings(daily_report_hour=0), failing)
-    await monitor.scan(search)
-    clock[0] += 3600
-    assert await health.check() == [] and sent == []
-
-
-async def test_failed_send_is_retried_later(telegram, clock):
-    store = telegram
-    search = store.add_search(config())
-    attempts = []
-    monitor = Monitor(store, Settings(daily_report_hour=23), fetcher=failing)
-
-    async def flaky(user_id, message):
-        attempts.append(message)
-        return len(attempts) > 1
-
-    monitor.send_to_user = flaky
-    health = HealthReporter(monitor)
+    monitor, health = reporter(store, fetcher=failing)
     health.started_at = clock[0]
+    received = []
+
+    async def broken(event):
+        raise RuntimeError("bot offline")
+
+    async def collect(event):
+        received.append(event)
+
+    health.sinks = [broken, collect]
     await monitor.scan(search)
     clock[0] += 700
-    assert await health.check() == []
-    assert await health.check() == [(1, "failure", "linkedin")]
+    published = await health.check()
+    assert received == published and received[0]["id"] > 0
 
 
-async def test_send_to_user_uses_the_accounts_bot(telegram, clock):
-    store = telegram
-    requests = []
+def test_monitoring_api_is_admin_only(tmp_path):
+    from fastapi.testclient import TestClient
 
-    def handler(request):
-        requests.append(request)
-        return httpx.Response(200, json={"ok": True, "result": {"message_id": 1}})
+    from app.main import create_app
 
-    monitor = Monitor(store, Settings())
-    monitor.telegram_client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
-    assert await monitor.send_to_user(1, "<b>hello</b>")
-    assert "bot123:test-token" in str(requests[0].url)
-    assert not await monitor.send_to_user(1, "again")  # Telegram pacing gate.
-    await monitor.telegram_client.aclose()
+    app = create_app(Settings(database=str(tmp_path / "api.sqlite3")), run_monitor=False)
+    with TestClient(app) as client:
+        token = client.post(
+            "/api/auth/login", json={"username": "admin", "password": "admin@"}
+        ).json()["token"]
+        admin = {"Authorization": f"Bearer {token}"}
+        store = app.state.store
+        first = store.append_event(
+            {"kind": "source_failing", "severity": "critical", "source": "linkedin",
+             "title": "LinkedIn checks are failing", "detail": "x"}
+        )
+        store.open_incident("linkedin", "failing", 1.0)
+        second = store.append_event(
+            {"kind": "daily_summary", "severity": "info", "title": "Daily check", "data": {"a": 1}}
+        )
+        latest = client.get("/api/monitoring/events", headers=admin).json()
+        assert [e["id"] for e in latest["events"]] == [second, first]
+        assert latest["events"][0]["data"] == {"a": 1}
+        assert latest["open_incidents"][0]["source"] == "linkedin"
+        newer = client.get(f"/api/monitoring/events?after={first}", headers=admin).json()
+        assert [e["id"] for e in newer["events"]] == [second] and newer["last_id"] == second
+
+        client.post("/api/users", json={"username": "bob", "password": "bob-password-1"},
+                    headers=admin)
+        bob = client.post(
+            "/api/auth/login", json={"username": "bob", "password": "bob-password-1"}
+        ).json()["token"]
+        response = client.get(
+            "/api/monitoring/events", headers={"Authorization": f"Bearer {bob}"}
+        )
+        assert response.status_code == 403
