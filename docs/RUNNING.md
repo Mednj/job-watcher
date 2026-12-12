@@ -113,7 +113,8 @@ The app cannot guarantee being the first observer of a newly published job.
 
 Search intervals are 30–3600 seconds, default 60. Requests to each source have a
 global 15-second minimum gap across searches. Many searches can delay a check.
-Temporary source failures back off exponentially. HTTP 403/429/999 and upstream
+Temporary source failures back off exponentially, capped at ten minutes so a
+short outage cannot hide new offers for an hour. HTTP 403/429/999 and upstream
 rate limits apply a platform-wide cooldown; **Check now** respects that cooldown.
 Challenge pages and unexpected HTML are reported as errors, never zero results.
 LinkedIn also retains adaptive pacing across restarts. An HTTP 429 doubles its
@@ -130,6 +131,35 @@ Search intervals remain unchanged; pacing can delay their actual execution.
 This reduces repeated rate limiting but cannot guarantee LinkedIn access.
 No login sessions, CAPTCHA bypass, or proxy rotation are implemented. Public
 HTML endpoints may change or restrict automated access.
+
+### Reading past the first page
+
+LinkedIn, HelloWork and France Travail searches remember which listings each
+search has already seen. When a whole first page is new (after downtime, a
+cooldown, or a burst of publications), the watcher reads further pages until it
+reaches listings it already saw, up to `MAX_RESULT_PAGES` (default 5, max 20).
+Each extra page waits for the source's normal request gap, so pacing and
+cooldowns are unchanged; an error on an extra page never fails the scan. The
+first scan of a search, or after its keywords change, reads one page only.
+Other sources still read their first page only.
+
+### Health alerts
+
+Each account with Telegram configured also receives service messages:
+
+- an alert when a source it monitors has failed for longer than
+  `FAILURE_ALERT_MINUTES` (default 10), or when checks are overdue that long
+  without any error (a stalled worker); cooldowns and normal pacing do not count;
+- one recovery message when that source works again;
+- a daily status report at `DAILY_REPORT_HOUR` (default 9) in
+  `DAILY_REPORT_TIMEZONE` (default Europe/Paris), with the number of new offers
+  and alerts in the last 24 hours and any source needing attention.
+
+Alert state is stored in the database, so restarts neither repeat an alert nor
+skip a recovery message. Known unavailable integrations (APEC, Glassdoor,
+Indeed, Monster) appear only in the daily report.
+Set `HEALTH_ALERTS=off` to disable all three. If Telegram itself is failing,
+these messages cannot be delivered; the dashboard still shows the error.
 
 Telegram delivery is sequential, spaced at least one second apart. Rate limits
 honor `retry_after`; transient failures retry with backoff. Invalid credentials
