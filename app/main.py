@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
@@ -23,6 +24,7 @@ from app.models import (
     RecruiterBan,
     SearchInput,
     Source,
+    SynonymInput,
     TelegramSettings,
     TrackingCreate,
     TrackingUpdate,
@@ -189,7 +191,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         request: Request,
         limit: int = Query(default=100, ge=1, le=500),
         source: Source | None = None,
-        status: Literal["baseline", "pending", "sent", "failed"] | None = None,
+        status: Literal["baseline", "pending", "sent", "failed", "near_miss"] | None = None,
         q: str | None = Query(default=None, max_length=200),
         include_unmatched: bool = False,
         sort: Literal["discovered_desc", "published_desc", "published_asc"] = "discovered_desc",
@@ -382,6 +384,24 @@ def create_app(settings: Settings | None = None, run_monitor=True):
     @app.put("/api/searches/{search_id}")
     async def update_search(search_id: int, config: SearchInput, request: Request):
         result = request.app.state.store.update_search(search_id, config, request.state.user["id"])
+        if not result:
+            raise HTTPException(404, "Search not found")
+        return result
+
+    @app.get("/api/jobs/{job_key}/term-suggestions")
+    async def term_suggestions(job_key: str, request: Request):
+        result = request.app.state.store.term_suggestions(job_key, request.state.user["id"])
+        if result is None:
+            raise HTTPException(404, "Offer not found")
+        return result
+
+    @app.post("/api/searches/{search_id}/synonyms")
+    async def add_synonyms(search_id: int, body: SynonymInput, request: Request):
+        store = request.app.state.store
+        try:
+            result = store.add_synonyms(search_id, body.terms, request.state.user["id"])
+        except ValidationError:
+            raise HTTPException(400, "A search can have at most 30 terms of 80 characters")
         if not result:
             raise HTTPException(404, "Search not found")
         return result

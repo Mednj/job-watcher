@@ -166,7 +166,7 @@ async def fetch_extended(client, search: SearchInput, offset: int = 0):
         job
         for job in jobs
         if is_french_location(job.location)
-        and job.matches(search)
+        and job.match_tier(search)
         and (
             normalize(search.location) in ("france", "any", "")
             or normalize(search.location) in normalize(job.location)

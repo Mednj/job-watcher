@@ -143,6 +143,29 @@ cooldowns are unchanged; an error on an extra page never fails the scan. The
 first scan of a search, or after its keywords change, reads one page only.
 Other sources still read their first page only.
 
+### Matching and near misses
+
+Titles are matched against each search's keywords after normalizing accents,
+case, plurals, feminine forms (ingénieure, développeuse, administratrice) and
+gender markers such as H/F. Equivalent terms in `app/synonyms.json` count as
+the same word (ingénieur/engineer, DevOps/SRE, données/data, cloud/AWS/Azure,
+…). Edit that file to add a group; each search can also list its own
+**Also match** terms in the dashboard, and a title with any of them is a full
+match. Each listing gets a tier:
+
+- **Match**: every term or an equivalent is in the title. Normal alert.
+- **Possible match**: every subject term matches but the job type differs
+  ("Architecte Cloud" for "Ingénieur Cloud"), or at least two thirds of a
+  long query. Alerted immediately, labeled "Possible match".
+- **Near miss**: some subject term matches. Never alerted; listed under
+  **Near misses** in the radar. If a later scan or a new term makes it a
+  match, it is alerted then.
+
+On a near miss or possible match, **Relevant? Improve my search** suggests the
+title's uncovered words; one click adds a word to that search's Also match
+terms. Exclusions and contract filters apply before any tier. Only titles
+are scored, because list pages do not include descriptions.
+
 ### Health alerts
 
 Each account with Telegram configured also receives service messages:
