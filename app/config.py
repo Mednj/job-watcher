@@ -15,7 +15,7 @@ class Settings:
     http_timeout: float = 20
     # Extra result pages read when a scan finds only unseen listings (e.g. after downtime).
     max_pages: int = 5
-    # Telegram health alerts: failure/recovery messages and a daily status report.
+    # Service monitoring events (admin page/stream only): failures, recoveries, daily summary.
     health_alerts: bool = True
     telegram_buttons: bool = True
     failure_alert_seconds: float = 600

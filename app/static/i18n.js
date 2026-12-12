@@ -9,6 +9,7 @@ const FR = {
   "My applications": "Mes candidatures",
   "Telegram delivery": "Alertes Telegram",
   "Accounts": "Comptes",
+  "Monitoring": "Supervision",
   "Blocked recruiters": "Recruteurs bloqués",
   "YOUR PERSONAL WATCHER": "VOTRE VEILLE PERSONNELLE",
   "Find it early.": "Trouvez-la en premier.",

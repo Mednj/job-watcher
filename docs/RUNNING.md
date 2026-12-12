@@ -166,31 +166,29 @@ title's uncovered words; one click adds a word to that search's Also match
 terms. Exclusions and contract filters apply before any tier. Only titles
 are scored, because list pages do not include descriptions.
 
-### Health alerts
+### Service monitoring
 
-Each account with Telegram configured also receives service messages:
+Users' Telegram chats receive job offers only. Service health goes to an
+administrator-only **Monitoring** page and event stream instead:
 
-- an alert when a source it monitors has failed for longer than
+- an event when a monitored source has failed for longer than
   `FAILURE_ALERT_MINUTES` (default 10), or when checks are overdue that long
   without any error (a stalled worker); cooldowns and normal pacing do not count;
-- one recovery message when that source works again;
-- a daily status report at `DAILY_REPORT_HOUR` (default 9) in
-  `DAILY_REPORT_TIMEZONE` (default Europe/Paris), with the number of new offers
-  and alerts in the last 24 hours and any source needing attention.
+- one recovery event when that source works again;
+- a daily summary at `DAILY_REPORT_HOUR` (default 9) in `DAILY_REPORT_TIMEZONE`
+  (default Europe/Paris), with new offers and alerts across all accounts.
 
-Alert state is stored in the database, so restarts neither repeat an alert nor
-skip a recovery message. Known unavailable integrations (APEC, Glassdoor,
-Indeed, Monster) appear only in the daily report.
-Set `HEALTH_ALERTS=off` to disable all three. If Telegram itself is failing,
-these messages cannot be delivered; the dashboard still shows the error.
+Problems are merged across accounts, so each source has at most one open
+incident. Incident state is stored, so restarts neither repeat an event nor
+skip a recovery. Known unavailable integrations (APEC, Glassdoor, Indeed,
+Monster) appear only in the daily summary. Events are kept for 90 days.
 
-Each alert has three buttons: **Applied** marks the offer as applied, **Not
-relevant** tags it in the dashboard, and **Block company** adds the employer to
-your blocked recruiters. The watcher reads taps with short `getUpdates` polls
-every few seconds on a separate connection, so it never delays alerts. Only taps
-from the account's own chat are honored. This needs no webhook; if a bot already
-has a webhook set, Telegram refuses polling and the buttons do nothing. Set
-`TELEGRAM_BUTTONS=off` to send alerts without buttons.
+The stream is `GET /api/monitoring/events` (administrators only). Without
+`after` it returns the latest events, newest first. A consumer that stores the
+highest `id` it processed passes `after=<id>` to read newer events in order;
+this is how a future admin-only Telegram bot can follow it. In-process
+consumers can be added to `HealthReporter.sinks`. `HEALTH_ALERTS=off` stops
+the monitoring loop.
 
 Telegram delivery is sequential, spaced at least one second apart. Rate limits
 honor `retry_after`; transient failures retry with backoff. Invalid credentials

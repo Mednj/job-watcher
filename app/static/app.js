@@ -227,6 +227,7 @@ function renderStatus() {
   state.user = s.user;
   $("current-user").textContent = s.user?.username || "";
   $("users-nav").classList.toggle("hidden", s.user?.role !== "admin");
+  $("monitoring-nav").classList.toggle("hidden", s.user?.role !== "admin");
   $("stat-jobs").textContent = summary.jobs;
   $("kpi-found").textContent = summary.found_24h ?? 0;
   $("kpi-last").textContent = summary.last_found_at ? age(summary.last_found_at) : "—";
@@ -527,6 +528,7 @@ document.addEventListener("click", async (event) => {
   if (button.dataset.page) {
     page(button.dataset.page);
     if (button.dataset.page === "users") refreshUsers();
+    if (button.dataset.page === "monitoring") refreshMonitoring();
     if (button.dataset.page === "delivery") loadTelegramSettings();
     if (button.dataset.page === "performance") loadPerformance();
   }
@@ -659,6 +661,37 @@ async function loadTelegramSettings() {
     form.setAttribute("aria-busy", "false");
   }
 }
+// Service health events for administrators. Users' Telegram chats get offers only.
+const severityBadge = {
+  critical: ["Problem", "warning"],
+  warning: ["Attention", "warning"],
+  ok: ["Recovered", ""],
+  info: ["Info", "idle"],
+};
+async function refreshMonitoring() {
+  try {
+    const result = await api("monitoring/events?limit=200");
+    $("monitoring-incidents").innerHTML = result.open_incidents.length
+      ? `<p class="search-error">Open now: ${result.open_incidents
+          .map(
+            (x) =>
+              `${esc(sourceName(x.source))} (${x.kind === "failing" ? "failing" : "stalled"} since ${esc(date(x.since))})`,
+          )
+          .join(", ")}</p>`
+      : '<p class="muted">No open incidents. Every monitored source is working.</p>';
+    $("monitoring-events").innerHTML = result.events.length
+      ? result.events
+          .map((event) => {
+            const badge = severityBadge[event.severity] || ["Info", "idle"];
+            return `<article class="job monitor-event"><div class="job-main"><h3>${esc(event.title)}</h3><p class="muted">${esc(event.detail)}</p></div><div class="job-right"><span class="badge ${badge[1]}">${badge[0]}</span><small>${esc(date(event.created_at))}</small></div></article>`;
+          })
+          .join("")
+      : '<p class="muted">No events yet. Failures, recoveries and the daily summary will appear here.</p>';
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+$("monitoring-refresh").addEventListener("click", refreshMonitoring);
 async function refreshUsers() {
   try {
     const users = await api("users");

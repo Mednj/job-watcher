@@ -248,27 +248,6 @@ class Monitor:
             client or self.telegram_client,
         )
 
-    async def send_to_user(self, user_id, message):
-        """Send a service message; returns False (and retries later) on failure."""
-        row = self.store.db.execute(
-            "SELECT telegram_token,telegram_chat_id FROM users WHERE id=?", (user_id,)
-        ).fetchone()
-        if not row:
-            return False
-        if time.time() < self.telegram_gate.get(user_id, 0):
-            return False
-        try:
-            await self.bot_for(user_id, row["telegram_token"], row["telegram_chat_id"]).send(
-                message
-            )
-        except DeliveryError as exc:
-            logger.warning("Health message not delivered; user id=%s", user_id)
-            if exc.retry_after:
-                self.telegram_gate[user_id] = time.time() + exc.retry_after
-            return False
-        self.telegram_gate[user_id] = time.time() + 1.05
-        return True
-
     async def health_loop(self):
         while True:
             await asyncio.sleep(60)

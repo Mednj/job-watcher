@@ -285,6 +285,27 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         request.app.state.store.revoke_session(token)
         return {"ok": True, "detail": "Password changed; sign in again"}
 
+    @app.get("/api/monitoring/events")
+    async def monitoring_events(
+        request: Request,
+        after: int = Query(default=0, ge=0),
+        limit: int = Query(default=100, ge=1, le=500),
+    ):
+        """Service health stream for administrators (users' chats get offers only).
+
+        `after=0` returns the latest events, newest first. A consumer that keeps the
+        highest id it has processed passes it as `after` to get newer events in order.
+        """
+        if request.state.user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        store = request.app.state.store
+        events = store.monitor_events(after, limit)
+        return {
+            "events": events,
+            "open_incidents": list(store.open_incidents().values()),
+            "last_id": max((event["id"] for event in events), default=after),
+        }
+
     @app.get("/api/users")
     async def users(request: Request):
         if request.state.user["role"] != "admin":
