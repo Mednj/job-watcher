@@ -751,3 +751,28 @@ def test_headline_numbers_opened_filter_and_search_form_helpers(page):
     assert page.locator("#search-all-boards").is_checked() is False
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_guided_first_run_tracks_search_and_telegram_steps(page):
+    guide = page.locator("#telegram-banner")
+    guide.get_by_text("Get your first alert in three steps").wait_for()
+    assert page.locator("#setup-step-search.current").count() == 1
+    guide.get_by_role("button", name="Create a search").click()
+    page.locator("#search-dialog").wait_for()
+    page.locator("#search-name").fill("Cloud")
+    page.locator("#search-keywords").fill("cloud")
+    page.locator("#search-enabled").uncheck()
+    page.locator("#save-search").click()
+    page.locator("#setup-step-search.done").wait_for(state="attached")
+    assert page.locator("#setup-step-telegram.current").count() == 1
+    guide.get_by_role("button", name="Connect Telegram").click()
+    page.get_by_role("heading", name="Not connected yet", exact=True).wait_for()
+
+    def configured(route):
+        data = route.fetch().json()
+        data["telegram_configured"] = True
+        route.fulfill(json=data)
+
+    page.route("**/api/status", configured)
+    page.get_by_role("button", name="Opportunity radar").click()
+    page.wait_for_function("document.getElementById('telegram-banner').classList.contains('hidden')")

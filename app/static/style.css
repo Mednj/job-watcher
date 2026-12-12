@@ -1503,3 +1503,28 @@ button.health-chip { cursor: pointer; }
   .kpis { grid-template-columns: 1fr 1fr; }
 }
 .platform-picker label[hidden] { display: none; }
+/* Guided first run (replaces the Telegram banner until setup is complete). */
+.setup-progress {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.setup-progress li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.setup-progress li.current { color: var(--text); }
+.setup-progress li.done > span:nth-child(2) { text-decoration: line-through; }
+.setup-progress li.done .text-button,
+.setup-progress li:not(.current) .text-button { display: none; }
+.step-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.setup-progress li.current .step-mark { border-color: var(--mint); }
+.setup-progress li.done .step-mark { background: var(--mint); border-color: var(--mint); }
+.setup-guide.hidden { display: none; }

@@ -262,7 +262,13 @@ function renderStatus() {
   $("connections").innerHTML = sources.filter((key) => !employerCatalog[key]).map(renderConnection).join("");
   $("employer-connections").innerHTML = employerSources.map(renderConnection).join("");
   $("employer-active-count").textContent = `${employerSources.filter((key) => active.some((search) => search.sources.includes(key))).length} active`;
-  $("telegram-banner").classList.toggle("hidden", s.telegram_configured);
+  // Guided first run: stays until there is a search and a Telegram bot.
+  const hasSearch = s.searches.length > 0;
+  $("telegram-banner").classList.toggle("hidden", hasSearch && s.telegram_configured);
+  $("setup-step-search").classList.toggle("done", hasSearch);
+  $("setup-step-telegram").classList.toggle("done", s.telegram_configured);
+  $("setup-step-search").classList.toggle("current", !hasSearch);
+  $("setup-step-telegram").classList.toggle("current", hasSearch && !s.telegram_configured);
   $("delivery-title").textContent = s.telegram_configured
     ? "Credentials configured"
     : "Not connected yet";
