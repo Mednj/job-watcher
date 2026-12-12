@@ -773,3 +773,57 @@ def test_priority_company_star_in_feed_and_management_page(page):
     ).click()
     page.locator("#priority-count").get_by_text("1", exact=True).wait_for()
     assert "Datadog" not in page.locator("#priority-companies").inner_text()
+def test_guided_first_run_tracks_search_and_telegram_steps(page):
+    guide = page.locator("#telegram-banner")
+    guide.get_by_text("Get your first alert in three steps").wait_for()
+    assert page.locator("#setup-step-search.current").count() == 1
+    guide.get_by_role("button", name="Create a search").click()
+    page.locator("#search-dialog").wait_for()
+    page.locator("#search-name").fill("Cloud")
+    page.locator("#search-keywords").fill("cloud")
+    page.locator("#search-enabled").uncheck()
+    page.locator("#save-search").click()
+    page.locator("#setup-step-search.done").wait_for(state="attached")
+    assert page.locator("#setup-step-telegram.current").count() == 1
+    guide.get_by_role("button", name="Connect Telegram").click()
+    page.get_by_role("heading", name="Not connected yet", exact=True).wait_for()
+
+    def configured(route):
+        data = route.fetch().json()
+        data["telegram_configured"] = True
+        route.fulfill(json=data)
+
+    page.route("**/api/status", configured)
+    page.get_by_role("button", name="Opportunity radar").click()
+    page.wait_for_function("document.getElementById('telegram-banner').classList.contains('hidden')")
+
+
+def test_french_switch_translates_interface_but_not_offers_and_layout_fits_phones(page):
+    job = {
+        "key": "linkedin:7", "source": "linkedin", "title": "Stage", "company": "Monitoring",
+        "location": "Paris", "contract": "Stage", "status": "sent", "error": None,
+        "applied": False, "url": "https://www.linkedin.com/jobs/view/7",
+        "first_seen": time.time() - 120, "published_label": "", "matched_searches": ["Paused"],
+    }
+    page.route("**/api/jobs?*", lambda route: route.fulfill(json=[job]))
+    page.reload()
+    page.locator(".job").wait_for()
+    page.get_by_role("button", name="Français").click()
+    page.get_by_role("button", name="Radar d’offres").wait_for()
+    assert page.evaluate("document.documentElement.lang") == "fr"
+    row = page.locator(".job")
+    # Offer text that happens to match interface words stays as published.
+    assert row.locator("h3 a").inner_text() == "Stage"
+    assert row.locator(".job-company").inner_text() == "Monitoring"
+    assert "⌕ Paused" in row.inner_text()
+    assert "Voir et postuler ↗" in row.inner_text()
+    assert "Trouvée il y a 2 min" in row.inner_text()
+    assert page.locator("#job-query").get_attribute("placeholder") == "Titre, entreprise…"
+    page.reload()
+    page.get_by_role("button", name="Radar d’offres").wait_for()
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    assert page.locator("#language-toggle").is_visible()
+    page.get_by_role("button", name="English").click()
+    page.get_by_role("button", name="Opportunity radar").wait_for()
+    assert page.locator("#job-query").get_attribute("placeholder") == "Search title, company…"

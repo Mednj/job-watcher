@@ -1519,3 +1519,55 @@ button.health-chip { cursor: pointer; }
 .star-company.active { color: #f2d27a; }
 :root[data-theme="light"] .star-company.active { color: #b98900; }
 #priority-form { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 18px; flex-wrap: wrap; }
+/* Guided first run (replaces the Telegram banner until setup is complete). */
+.setup-progress {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.setup-progress li { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.setup-progress li.current { color: var(--text); }
+.setup-progress li.done > span:nth-child(2) { text-decoration: line-through; }
+.setup-progress li.done .text-button,
+.setup-progress li:not(.current) .text-button { display: none; }
+.step-mark {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1px solid var(--line);
+  flex-shrink: 0;
+}
+.setup-progress li.current .step-mark { border-color: var(--mint); }
+.setup-progress li.done .step-mark { background: var(--mint); border-color: var(--mint); }
+.setup-guide.hidden { display: none; }
+/* Phones: the offer gets the full width; status, age and apply link sit on
+   one line under it, and the apply link is a comfortable tap target. */
+@media (max-width: 800px) {
+  .job { flex-wrap: wrap; }
+  .job-main { flex-basis: 100%; }
+  .job-right {
+    width: 100%;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 12px;
+  }
+  .job-right > a {
+    margin-left: auto;
+    padding: 8px 12px;
+    border: 1px solid var(--line);
+    border-radius: 6px;
+  }
+  .feed-tabs { scrollbar-width: none; }
+  .account-actions { flex-wrap: wrap; }
+}
+@media (max-width: 800px) {
+  /* Keep the language and theme switches reachable on phones. */
+  .topbar > span.account-actions { display: flex; gap: 10px; }
+  .topbar > span.account-actions > :not(#language-toggle, #theme-toggle, #logout) { display: none; }
+}
