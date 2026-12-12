@@ -57,6 +57,7 @@ def test_jobs_api_lists_matched_searches_and_status_lists_unavailable_sources(tm
 
         status = client.get("/api/status", headers=headers).json()
         assert status["unavailable_sources"] == list(UNAVAILABLE)
+        assert status["source_issues"] == {}
         jobs = client.get("/api/jobs?include_unmatched=true", headers=headers).json()
         assert [j["key"] for j in jobs] == [job.key]
         assert jobs[0]["matched_searches"] == ["Cloud Paris", "DevOps"]

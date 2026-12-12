@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
+from app.health import source_issues
 from app.models import (
     SOURCES,
     ApplicationStatus,
@@ -181,6 +182,11 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             "telegram_error": monitor.delivery_error.get(user_id),
             "source_gap_seconds": settings.source_gap,
             "unavailable_sources": list(UNAVAILABLE),
+            # Failing or stalled long enough to alert; shown in the dashboard health strip.
+            "source_issues": source_issues(
+                store, monitor, user_id, time.time(), settings.failure_alert_seconds,
+                monitor.health.started_at,
+            ),
             "summary": store.summary(user_id),
             "searches": searches,
             "sources": [

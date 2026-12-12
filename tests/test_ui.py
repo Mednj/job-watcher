@@ -614,6 +614,7 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
             "source": "linkedin", "next_request": now + 600, "gap_seconds": 60,
             "cooldown_until": now + 600, "pacing_status": "cooling_down",
         }]
+        data["source_issues"] = {"hellowork": {"kind": "stalled", "since": now - 1200}}
         data["searches"] = [{
             "id": 998, "name": "Health test", "sources": ["linkedin", "hellowork", "apec"],
             "keywords": "cloud", "location": "France", "contract": "any",
@@ -637,8 +638,9 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
     page.reload()
     strip = page.locator("#health-strip")
     strip.get_by_text("Cooling down", exact=True).wait_for()
-    assert "1 source watching" in strip.inner_text()
-    assert strip.locator(".health-chip.warning").count() == 1
+    strip.get_by_text("Stalled", exact=True).wait_for()
+    assert "0 sources watching" in strip.inner_text()
+    assert strip.locator(".health-chip.warning").count() == 2
     assert strip.locator(".health-chip.idle", has_text="1 not available").count() == 1
     assert "Needs attention" not in strip.inner_text()
     # The feed sits directly under the strip; stats and source cards are folded away.
@@ -676,7 +678,7 @@ def test_dense_feed_marks_new_and_fresh_offers_with_matched_search(page):
          "publication_precise": True, "matched_searches": ["Cloud Paris"]},
         {**base, "key": "linkedin:2", "title": "Older cloud role", "first_seen": now - 7200,
          "published_label": "aujourd'hui", "publication_sort_at": now - 60,
-         "publication_precise": False, "matched_searches": []},
+         "publication_precise": False, "matched_searches": [], "match_tier": "possible"},
     ]
     # Leaving the page stores a new visit time, so seed it before each load.
     page.add_init_script(f"localStorage.setItem('jw-last-visit', '{now - 1800}')")
@@ -687,7 +689,7 @@ def test_dense_feed_marks_new_and_fresh_offers_with_matched_search(page):
     assert fresh.locator(".tag.fresh").inner_text() == "<1h"
     assert "⌕ Cloud Paris" in fresh.inner_text()
     older = page.locator(".job", has_text="Older cloud role")
-    assert older.locator(".tag").count() == 0
+    assert older.locator(".tag").all_inner_texts() == ["Possible match"]
     assert page.locator("#feed-new-count").inner_text() == "1 new"
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

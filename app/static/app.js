@@ -182,18 +182,21 @@ function sourceHealth(source, active) {
     latest = Math.max(0, ...searches.map((x) => x.last_success || 0)),
     pacing = state.status.sources.find((x) => x.source === source),
     cooling = searches.length && pacing?.pacing_status === "cooling_down",
-    unavailable = isUnavailable(source);
+    unavailable = isUnavailable(source),
+    issue = state.status.source_issues?.[source];
   const [label, tone, problem] = !searches.length
     ? ["No searches", "idle", false]
     : unavailable
       ? ["Not available", "idle", false]
       : cooling
         ? ["Cooling down", "warning", true]
-        : errors.length
+        : errors.length || issue?.kind === "failing"
           ? ["Needs attention", "warning", true]
-          : !latest
-            ? ["Starting", "idle", false]
-            : ["Monitoring", "", false];
+          : issue?.kind === "stalled"
+            ? ["Stalled", "warning", true]
+            : !latest
+              ? ["Starting", "idle", false]
+              : ["Monitoring", "", false];
   return { searches, errors, latest, unavailable, label, tone, problem };
 }
 function renderHealthStrip(active) {
