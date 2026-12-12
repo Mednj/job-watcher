@@ -190,6 +190,8 @@ class Store:
             self.db.execute(
                 "ALTER TABLE user_job_state ADD COLUMN match_tier TEXT NOT NULL DEFAULT 'strong'"
             )
+        if "opened_at" not in user_state_columns:
+            self.db.execute("ALTER TABLE user_job_state ADD COLUMN opened_at REAL")
         if "last_seen" not in user_state_columns:
             self.db.execute(
                 "ALTER TABLE user_job_state ADD COLUMN last_seen REAL NOT NULL DEFAULT 0"
@@ -759,7 +761,7 @@ class Store:
 
     def jobs(
         self, limit=100, source=None, status=None, query=None, user_id=1, include_unmatched=False,
-        sort="discovered_desc",
+        sort="discovered_desc", opened_not_applied=False,
     ):
         orders = {
             "discovered_desc": "state.detected_at DESC,jobs.key",
@@ -777,6 +779,8 @@ class Store:
             ],
             [user_id],
         )
+        if opened_not_applied:
+            clauses.append("state.opened_at IS NOT NULL AND state.applied=0")
         if source:
             clauses.append("jobs.source=?")
             params.append(source)
@@ -802,7 +806,7 @@ class Store:
             "publication_sort_time(jobs.payload,jobs.last_seen) AS publication_sort_at,"
             "state.last_seen,"
             "state.status,state.attempts,state.next_attempt,state.sent_at,state.delivery_ms,"
-            "state.error,state.applied,state.match_tier,"
+            "state.error,state.applied,state.opened_at,state.match_tier,"
             "EXISTS(SELECT 1 FROM application_tracking t "
             "WHERE t.user_id=state.user_id AND t.job_key=jobs.key AND t.active=1) AS tracked "
             "FROM jobs "
@@ -848,6 +852,16 @@ class Store:
         data = SearchInput.model_validate(current).model_dump()
         data["synonyms"] = [*data["synonyms"], *terms]
         return self.update_search(search_id, SearchInput.model_validate(data), user_id)
+
+    def mark_opened(self, key: str, user_id=1):
+        """Remember the first time this user opened an offer (for "Opened, not applied")."""
+        with self.db:
+            result = self.db.execute(
+                "UPDATE user_job_state SET opened_at=coalesce(opened_at,?) "
+                "WHERE job_key=? AND user_id=?",
+                (time.time(), key, user_id),
+            )
+        return bool(result.rowcount)
 
     def set_applied(self, key: str, applied: bool, user_id=1):
         with self.db:
@@ -1079,7 +1093,15 @@ class Store:
             else None
         )
         near_misses = counts.pop("near_miss", 0)
+        # Real new offers only: the first-scan baseline and near misses are not "found".
+        found = self.db.execute(
+            "SELECT sum(detected_at>=?),max(detected_at) FROM user_job_state "
+            "WHERE user_id=? AND status IN ('pending','sent','failed')",
+            (time.time() - 86400, user_id),
+        ).fetchone()
         return {
+            "found_24h": found[0] or 0,
+            "last_found_at": found[1],
             "jobs": sum(counts.values()),
             "near_miss": near_misses,
             "baseline": counts.get("baseline", 0),
@@ -1093,3 +1115,34 @@ class Store:
             "p95_detection_to_delivery_ms": p95_latency,
             "delayed_delivery_count": sum(delay > 300_000 for delay in latencies),
         }
+
+    def job_search_names(self, user_id, keys):
+        """Map each job key to the names of this user's searches that matched it."""
+        names = {}
+        keys = list(dict.fromkeys(keys))
+        for start in range(0, len(keys), 500):
+            chunk = keys[start:start + 500]
+            rows = self.db.execute(
+                "SELECT sj.job_key,json_extract(s.config,'$.name') FROM search_jobs sj "
+                "JOIN searches s ON s.id=sj.search_id "
+                "WHERE s.user_id=? AND sj.job_key IN (" + ",".join("?" * len(chunk)) + ") "
+                "ORDER BY s.id",
+                [user_id, *chunk],
+            )
+            for key, name in rows:
+                names.setdefault(key, []).append(name)
+        return names
+
+    def recent_payloads(self, since, sources, user_id):
+        """Payloads of offers seen since `since` on `sources`, minus this user's bans."""
+        sources = list(sources)
+        return [
+            row[0]
+            for row in self.db.execute(
+                "SELECT payload FROM jobs WHERE first_seen>=? AND source IN ("
+                + ",".join("?" * len(sources))
+                + ") AND NOT EXISTS (SELECT 1 FROM user_bans b WHERE b.user_id=? "
+                "AND b.normalized=normalize_company(json_extract(jobs.payload, '$.company')))",
+                [since, *sources, user_id],
+            )
+        ]
