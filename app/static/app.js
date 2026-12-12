@@ -24,8 +24,8 @@ function setTheme(theme) {
   const light = theme === "light";
   document.documentElement.dataset.theme = light ? "light" : "dark";
   document.querySelector('meta[name="theme-color"]').content = light
-    ? "#f5f7f8"
-    : "#10161b";
+    ? "#f6f7fb"
+    : "#08090d";
   $("theme-toggle").textContent = light ? "Dark mode" : "Light mode";
   $("theme-toggle").setAttribute("aria-pressed", String(light));
 }

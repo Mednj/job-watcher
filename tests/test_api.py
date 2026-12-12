@@ -61,6 +61,7 @@ def test_dashboard_versions_assets_to_bypass_stale_cdn_cache(tmp_path):
             "/static/tracking.js",
             "/static/i18n.js",
             "/static/style.css",
+            "/static/theme.css",
         }
         for path, version in assets:
             response = client.get(path + "?v=" + version)
