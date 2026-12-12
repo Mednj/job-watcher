@@ -1470,3 +1470,36 @@ button.health-chip { cursor: pointer; }
 .job-right > :first-child { grid-column: 1 / -1; }
 .tag.possible { background: #293138; color: var(--orange); font-weight: 550; }
 :root[data-theme="light"] .tag.possible { background: #e5ecef; }
+/* Headline numbers: four small tiles under the health strip. */
+.kpis {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 10px;
+  margin: -10px 0 22px;
+}
+.kpi {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--panel);
+  padding: 10px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.kpi strong { font-size: 20px; font-weight: 500; letter-spacing: -0.5px; }
+.kpi span { font-size: 10px; color: var(--muted); }
+.kpi.warning strong { color: var(--orange); }
+.templates {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 12px;
+}
+.templates .muted { margin-right: 4px; }
+.platform-picker .all-boards { font-weight: 600; }
+.preview-note { font-size: 12px; color: var(--mint); min-height: 1em; margin: 8px 0; }
+@media (max-width: 800px) {
+  .kpis { grid-template-columns: 1fr 1fr; }
+}
+.platform-picker label[hidden] { display: none; }

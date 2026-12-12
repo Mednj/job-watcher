@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -32,6 +33,7 @@ from app.models import (
     UserCreate,
 )
 from app.monitor import Monitor
+from app.preview import preview
 from app.providers import UNAVAILABLE
 from app.publication import publication_is_precise
 from app.store import Store
@@ -204,9 +206,11 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         q: str | None = Query(default=None, max_length=200),
         include_unmatched: bool = False,
         sort: Literal["discovered_desc", "published_desc", "published_asc"] = "discovered_desc",
+        opened: bool = False,
     ):
         jobs = request.app.state.store.jobs(
-            limit, source, status, q, request.state.user["id"], include_unmatched, sort
+            limit, source, status, q, request.state.user["id"], include_unmatched, sort,
+            opened_not_applied=opened,
         )
         names = request.app.state.store.job_search_names(
             request.state.user["id"], [job["key"] for job in jobs]
@@ -328,6 +332,12 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             raise HTTPException(404, "Recruiter not found")
         return {"ok": True}
 
+    @app.post("/api/jobs/{job_key}/opened")
+    async def mark_opened(job_key: str, request: Request):
+        if not request.app.state.store.mark_opened(job_key, request.state.user["id"]):
+            raise HTTPException(404, "Opportunity not found")
+        return {"key": job_key, "opened": True}
+
     @app.patch("/api/jobs/{job_key}/application")
     async def update_application(job_key: str, update: ApplicationUpdate, request: Request):
         if not request.app.state.store.set_applied(
@@ -386,6 +396,15 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         if not request.app.state.store.remove_tracking(job_key, request.state.user["id"]):
             raise HTTPException(404, "Tracked application not found")
         return {"ok": True}
+
+    @app.post("/api/searches/preview")
+    async def preview_search(config: SearchInput, request: Request):
+        # Matching runs off the event loop so a large preview never delays scans or alerts.
+        payloads = request.app.state.store.recent_payloads(
+            time.time() - 86400, config.sources, request.state.user["id"]
+        )
+        result = await asyncio.to_thread(preview, payloads, config)
+        return {**result, "hours": 24}
 
     @app.post("/api/searches", status_code=201)
     async def add_search(config: SearchInput, request: Request):
