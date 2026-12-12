@@ -1503,6 +1503,8 @@ button.health-chip { cursor: pointer; }
   .kpis { grid-template-columns: 1fr 1fr; }
 }
 .platform-picker label[hidden] { display: none; }
+.also-on { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
+.also-on a { color: var(--mint); text-decoration: none; }
 .tag.dismissed { background: #293138; color: #a2afb4; font-weight: 500; }
 :root[data-theme="light"] .tag.dismissed { background: #e5ecef; color: #52656d; }
 /* Priority companies */
