@@ -62,8 +62,10 @@ def format_message(job):
     tier = "Possible match" if job.get("match_tier") == "possible" else "Strong match"
     searches = ", ".join(job.get("matched_searches") or [])
     context = f"🔎 {escape(searches)} · {tier}" if searches else f"🔎 {tier}"
+    # Priority companies get a starred first line so they stand out in the chat list.
+    star = "⭐ PRIORITY · " if job.get("priority") else ""
     return (
-        f"<b>{escape(freshness(job))}</b> · {escape(source)}\n"
+        f"<b>{star}{escape(freshness(job))}</b> · {escape(source)}\n"
         f"<b>{escape(job['title'])}</b>\n"
         f"{details}\n"
         f"{context}\n"
@@ -101,6 +103,19 @@ def parse_callback(data):
 class Telegram:
     def __init__(self, settings: Settings, client: httpx.AsyncClient):
         self.settings, self.client = settings, client
+
+    async def pin(self, message_id):
+        """Best effort: pin a priority alert. Never raises, so delivery is unaffected."""
+        if not message_id or not self.settings.telegram_configured:
+            return False
+        try:
+            response = await self.client.post(
+                f"https://api.telegram.org/bot{self.settings.telegram_token}/pinChatMessage",
+                json={"chat_id": self.settings.telegram_chat_id, "message_id": message_id},
+            )
+            return bool(response.json().get("ok"))
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return False
 
     async def send(self, message, buttons=None):
         if not self.settings.telegram_configured:
