@@ -753,6 +753,26 @@ def test_headline_numbers_opened_filter_and_search_form_helpers(page):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
 
 
+def test_priority_company_star_in_feed_and_management_page(page):
+    page.route("**/api/jobs?*", lambda route: route.fulfill(json=[{
+        "key": "linkedin:5", "source": "linkedin", "title": "Cloud role", "company": "Datadog",
+        "location": "Paris", "contract": "CDI", "status": "sent", "error": None,
+        "applied": False, "url": "https://www.linkedin.com/jobs/view/5",
+        "first_seen": time.time(), "published_label": "", "priority": False,
+    }]))
+    page.reload()
+    page.get_by_role("button", name="Make priority company").click()
+    page.locator("#priority-count").get_by_text("1", exact=True).wait_for()
+    page.get_by_role("button", name="Priority companies").click()
+    page.locator("#priority-companies").get_by_text("★ Datadog").wait_for()
+    page.locator("#priority-name").fill("Qonto")
+    page.get_by_role("button", name="Add priority company").click()
+    page.locator("#priority-companies").get_by_text("★ Qonto").wait_for()
+    page.locator("#priority-companies article", has_text="Datadog").get_by_role(
+        "button", name="Remove"
+    ).click()
+    page.locator("#priority-count").get_by_text("1", exact=True).wait_for()
+    assert "Datadog" not in page.locator("#priority-companies").inner_text()
 def test_guided_first_run_tracks_search_and_telegram_steps(page):
     guide = page.locator("#telegram-banner")
     guide.get_by_text("Get your first alert in three steps").wait_for()

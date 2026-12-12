@@ -327,6 +327,22 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         request.app.state.store.clear_telegram_settings(request.state.user["id"])
         return {"configured": False, "chat_id": ""}
 
+    @app.get("/api/priority-companies")
+    async def priority_companies(request: Request):
+        return request.app.state.store.priority_companies(request.state.user["id"])
+
+    @app.post("/api/priority-companies")
+    async def add_priority_company(company: RecruiterBan, request: Request):
+        return request.app.state.store.add_priority_company(
+            company.name, request.state.user["id"]
+        )
+
+    @app.delete("/api/priority-companies/{name}")
+    async def remove_priority_company(name: str, request: Request):
+        if not request.app.state.store.remove_priority_company(name, request.state.user["id"]):
+            raise HTTPException(404, "Company not found")
+        return {"ok": True}
+
     @app.get("/api/recruiter-bans")
     async def recruiter_bans(request: Request):
         return request.app.state.store.banned_recruiters(request.state.user["id"])

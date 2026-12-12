@@ -42,6 +42,9 @@
           <button class="nav-item hidden" id="users-nav" data-page="users">
             <span>♙</span> Accounts
           </button>
+          <button class="nav-item" data-page="priority">
+            <span>★</span> Priority companies <b id="priority-count">0</b>
+          </button>
           <button class="nav-item" data-page="bans">
             <span>⊘</span> Blocked recruiters
           </button>
@@ -308,6 +311,27 @@
             Only offers you confirmed as applied and explicitly added appear
             here. Update their status manually; Gmail sync is not connected.
           </p>
+        </section>
+        <section class="page" id="page-priority">
+          <div class="heading-row">
+            <div>
+              <h1>Priority companies</h1>
+              <p class="subtitle">
+                Offers from these employers are starred in the feed, jump the
+                alert queue, and arrive as a starred Telegram alert that is
+                pinned in your chat. Matching ignores case and accents.
+              </p>
+            </div>
+          </div>
+          <form id="priority-form">
+            <label
+              >Company name<input
+                id="priority-name"
+                maxlength="200"
+                required /></label
+            ><button class="primary" type="submit">Add priority company</button>
+          </form>
+          <div id="priority-companies"></div>
         </section>
         <section class="page" id="page-bans">
           <div class="heading-row">
