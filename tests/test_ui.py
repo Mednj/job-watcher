@@ -693,3 +693,61 @@ def test_dense_feed_marks_new_and_fresh_offers_with_matched_search(page):
     assert page.locator("#feed-new-count").inner_text() == "1 new"
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_headline_numbers_opened_filter_and_search_form_helpers(page):
+    now = time.time()
+
+    def status(route):
+        data = route.fetch().json()
+        data["summary"].update({"found_24h": 7, "last_found_at": now - 240,
+                                "median_detection_to_delivery_ms": 4200})
+        route.fulfill(json=data)
+
+    requests = []
+
+    def jobs(route):
+        requests.append(route.request.url)
+        route.fulfill(json=[])
+
+    page.route("**/api/status", status)
+    page.route("**/api/jobs?*", jobs)
+    page.reload()
+    page.locator("#kpi-found").get_by_text("7", exact=True).wait_for()
+    assert page.locator("#kpi-last").inner_text() == "4m ago"
+    assert page.locator("#kpi-latency").inner_text() == "4.2s"
+    page.get_by_role("button", name="Opened, not applied").click()
+    page.wait_for_function(
+        "document.querySelector('[data-status=opened]').classList.contains('active')"
+    )
+    page.wait_for_timeout(300)
+    assert "opened=true" in requests[-1]
+
+    previews = []
+
+    def preview(route):
+        previews.append(route.request.post_data_json)
+        route.fulfill(json={"total": 14, "strong": 12, "possible": 2, "hours": 24})
+
+    page.route("**/api/searches/preview", preview)
+    page.get_by_role("button", name="New search").first.click()
+    assert not page.locator("#search-apec").is_visible()
+    # New searches start on every working board.
+    assert page.locator("#search-all-boards").is_checked()
+    page.locator("#search-all-boards").uncheck()
+    assert not page.locator("#search-linkedin").is_checked()
+    page.locator("#search-all-boards").check()
+    for source in ("linkedin", "hellowork", "wttj", "francetravail", "polytech", "quirecrute"):
+        assert page.locator(f"#search-{source}").is_checked()
+    assert not page.locator("#search-jobteaser").is_checked()
+    page.get_by_role("button", name="Alternance Data").click()
+    assert page.locator("#search-keywords").input_value() == "Data"
+    assert page.locator("#search-contract").input_value() == "Alternance"
+    page.locator("#search-preview").get_by_text(
+        "This search would have matched 14 offers seen in the last 24 h (2 possible)."
+    ).wait_for()
+    assert previews[-1]["keywords"] == "Data"
+    page.locator("#search-linkedin").uncheck()
+    assert page.locator("#search-all-boards").is_checked() is False
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

@@ -214,6 +214,9 @@ function renderHealthStrip(active) {
     : `${ok.length} ${ok.length === 1 ? "source" : "sources"} watching${latest ? ` · last success ${esc(age(latest))}` : ""}`;
   const chip = (h) =>
     `<button type="button" class="health-chip ${h.tone}" data-health-source="${esc(h.source)}" title="${esc(h.errors[0]?.error || h.label)}"><b>${esc(sourceName(h.source))}</b> <span>${h.label}</span></button>`;
+  const working = watched.filter((h) => !h.unavailable);
+  $("kpi-healthy").textContent = working.length ? `${ok.length}/${working.length}` : "—";
+  $("kpi-healthy").parentElement.classList.toggle("warning", ok.length < working.length);
   $("health-strip").className = `health-strip ${tone}`;
   $("health-strip").innerHTML = `<span class="health-summary"><span class="dot${tone ? " error" : ""}"></span>${state.status.monitor_running ? summary : "Monitoring stopped"}</span>${problems.map(chip).join("")}${starting.length ? `<span class="health-chip idle"><span>${starting.length} starting</span></span>` : ""}${unavailable.length ? `<span class="health-chip idle" title="${esc(unavailable.map((h) => sourceName(h.source)).join(", "))}: no working integration yet"><span>${unavailable.length} not available</span></span>` : ""}<button type="button" class="text-button health-details" data-health-source="">All sources</button>`;
 }
@@ -225,6 +228,12 @@ function renderStatus() {
   $("current-user").textContent = s.user?.username || "";
   $("users-nav").classList.toggle("hidden", s.user?.role !== "admin");
   $("stat-jobs").textContent = summary.jobs;
+  $("kpi-found").textContent = summary.found_24h ?? 0;
+  $("kpi-last").textContent = summary.last_found_at ? age(summary.last_found_at) : "—";
+  $("kpi-latency").textContent =
+    summary.median_detection_to_delivery_ms == null
+      ? "—"
+      : duration(summary.median_detection_to_delivery_ms);
   $("stat-sent").textContent = summary.sent;
   $("stat-queue").textContent =
     `${summary.pending} waiting · ${summary.failed} failed`;
@@ -360,6 +369,7 @@ async function refresh() {
     if ($("source-filter").value)
       params.set("source", $("source-filter").value);
     if (state.filter === "history") params.set("include_unmatched", "true");
+    else if (state.filter === "opened") params.set("opened", "true");
     else if (state.filter) params.set("status", state.filter);
     if ($("job-query").value.trim())
       params.set("q", $("job-query").value.trim());
@@ -384,6 +394,68 @@ async function refresh() {
     }
   }
 }
+// Boards that work today; employer sites and placeholders stay opt-in.
+const workingBoards = () =>
+  ["linkedin", "hellowork", "wttj", "francetravail", "polytech", "quirecrute"].filter(
+    (source) => !isUnavailable(source),
+  );
+function syncBoards() {
+  $("search-all-boards").checked = workingBoards().every((key) => $(`search-${key}`).checked);
+  // Placeholder sources are hidden unless an existing search still selects them.
+  for (const source of state.status?.unavailable_sources || [])
+    $(`search-${source}`).closest("label").hidden = !$(`search-${source}`).checked;
+}
+let previewTimer, previewRun = 0;
+function schedulePreview() {
+  clearTimeout(previewTimer);
+  previewTimer = setTimeout(runPreview, 400);
+}
+async function runPreview() {
+  const config = searchConfig();
+  const run = ++previewRun;
+  if (!config.keywords || !config.sources.length) {
+    $("search-preview").textContent = "";
+    return;
+  }
+  try {
+    const result = await api("searches/preview", { method: "POST", body: JSON.stringify(config) });
+    if (run !== previewRun) return;
+    $("search-preview").textContent = result.total
+      ? `This search would have matched ${result.total} ${result.total === 1 ? "offer" : "offers"} seen in the last ${result.hours} h${result.possible ? ` (${result.possible} possible)` : ""}.`
+      : `No offer seen in the last ${result.hours} h matches yet. New boards and wider keywords can help.`;
+  } catch {
+    if (run === previewRun) $("search-preview").textContent = "";
+  }
+}
+function searchConfig() {
+  const config = {};
+  for (const field of ["name", "keywords", "location", "contract", "experience"])
+    config[field] = $(`search-${field}`).value.trim();
+  config.name ||= "Preview";
+  config.sources = sources.filter((source) => $(`search-${source}`).checked);
+  config.exclude_keywords = $("search-exclusions")
+    .value.split(",")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return config;
+}
+$("search-all-boards").addEventListener("change", () => {
+  const on = $("search-all-boards").checked;
+  for (const key of workingBoards()) $(`search-${key}`).checked = on;
+  updateContractNote();
+  schedulePreview();
+});
+$("search-templates").addEventListener("click", (event) => {
+  const chip = event.target.closest("[data-template]");
+  if (!chip) return;
+  const [contract, keywords] = chip.dataset.template.split("|");
+  $("search-contract").value = contract;
+  $("search-keywords").value = keywords;
+  $("search-name").value = `${keywords} · ${$("search-location").value.trim() || "France"} · ${contract}`;
+  schedulePreview();
+});
+for (const id of ["search-keywords", "search-location", "search-contract", "search-exclusions"])
+  $(id).addEventListener("input", schedulePreview);
 function searchDialog(search = null) {
   $("search-form").reset();
   $("search-id").value = search?.id || "";
@@ -406,13 +478,16 @@ function searchDialog(search = null) {
   for (const source of sources)
     $(`search-${source}`).checked = search
       ? search.sources.includes(source)
-      : !employerCatalog[source];
+      : workingBoards().includes(source);
   $("employer-picker").open = false;
   $("employer-query").value = "";
   $("employer-query").dispatchEvent(new Event("input"));
   updateEmployerCount();
   updateContractNote();
+  syncBoards();
+  $("search-preview").textContent = "";
   $("search-dialog").showModal();
+  schedulePreview();
 }
 function updateContractNote() {
   $("contract-note").textContent = $("search-linkedin").checked
@@ -489,6 +564,8 @@ for (const source of sources)
   $(`search-${source}`).addEventListener("change", () => {
     updateContractNote();
     updateEmployerCount();
+    $("search-all-boards").checked = workingBoards().every((key) => $(`search-${key}`).checked);
+    schedulePreview();
   });
 $("search-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -756,6 +833,10 @@ document.addEventListener("click", async (event) => {
   const link = event.target.closest("[data-job-open]");
   if (link && link.getAttribute("href") !== "#") {
     const job = state.jobs.find((item) => item.key === link.dataset.jobOpen);
+    if (job && !job.opened_at) {
+      job.opened_at = Date.now() / 1000;
+      api(`jobs/${encodeURIComponent(job.key)}/opened`, { method: "POST" }).catch(() => {});
+    }
     if (job && !job.applied) {
       applicationKey = job.key;
       $("application-job").textContent = `${job.title} · ${job.company}`;

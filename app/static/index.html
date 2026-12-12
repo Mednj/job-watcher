@@ -88,6 +88,20 @@
             role="status"
             aria-live="polite"
           ></div>
+          <div class="kpis" id="kpis" role="group" aria-label="Headline numbers">
+            <article class="kpi">
+              <strong id="kpi-found">0</strong><span>New offers in 24 h</span>
+            </article>
+            <article class="kpi">
+              <strong id="kpi-last">—</strong><span>Last offer found</span>
+            </article>
+            <article class="kpi">
+              <strong id="kpi-healthy">—</strong><span>Sources healthy</span>
+            </article>
+            <article class="kpi">
+              <strong id="kpi-latency">—</strong><span>Median alert time</span>
+            </article>
+          </div>
           <div id="telegram-banner" class="banner">
             <span>↗</span>
             <div>
@@ -150,6 +164,7 @@
             <button class="active" data-status="">All discovered</button
             ><button data-status="sent">Alerted</button
             ><button data-status="pending">Waiting to send</button
+            ><button data-status="opened">Opened, not applied</button
             ><button data-status="baseline">Previously skipped</button
             ><button data-status="near_miss">Near misses</button
             ><button data-status="failed">Delivery failed</button
@@ -430,6 +445,14 @@
           </button>
         </div>
         <input type="hidden" id="search-id" />
+        <div class="templates" id="search-templates" role="group" aria-label="Start from a template">
+          <span class="muted">Start from:</span>
+          <button type="button" class="chip" data-template="Stage|DevOps">Stage DevOps</button>
+          <button type="button" class="chip" data-template="Alternance|Data">Alternance Data</button>
+          <button type="button" class="chip" data-template="Alternance|Cloud">Alternance Cloud</button>
+          <button type="button" class="chip" data-template="Stage|IT">Stage IT</button>
+          <button type="button" class="chip" data-template="CDI|DevOps">CDI DevOps</button>
+        </div>
         <label
           >Search name<input
             id="search-name"
@@ -440,6 +463,10 @@
         <div class="form-row">
           <fieldset class="platform-picker">
             <legend>Websites</legend>
+            <label class="checkbox-row all-boards"
+              ><input type="checkbox" id="search-all-boards" /> All working
+              boards</label
+            >
             <label class="checkbox-row"
               ><input type="checkbox" id="search-linkedin" checked />
               LinkedIn</label
@@ -480,9 +507,9 @@
               <div id="employer-options" class="employer-options"></div>
             </details>
             <p class="muted">
-              New sources inspect a limited result window. Sources marked “not
-              available” have no working integration yet: they are shown in grey
-              and never count as a breakage.
+              New sources inspect a limited result window. APEC, Glassdoor,
+              Indeed and Monster have no working integration yet, so they are
+              hidden here and shown in grey on the radar.
             </p>
           </fieldset>
           <label
@@ -554,6 +581,7 @@
           LinkedIn searches use French contract names as keywords; exact
           contract filtering is available on HelloWork.
         </p>
+        <p class="preview-note" id="search-preview" aria-live="polite"></p>
         <label class="checkbox-row"
           ><input type="checkbox" id="search-enabled" checked /> Start
           monitoring this search</label
