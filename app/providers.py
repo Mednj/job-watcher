@@ -9,7 +9,9 @@ from bs4 import BeautifulSoup
 from app.employer_catalog import EMPLOYERS
 from app.locations import is_french_location
 from app.models import Job, SearchInput, normalize
-from app.sources import SourceError
+from app.sources import PageJobs, SourceError
+
+FRANCE_TRAVAIL_PAGE = 20
 
 CONTRACTS = {
     "full_time": "CDI",
@@ -25,6 +27,9 @@ RESTRICTED = {
     "jobteaser": "JobTeaser currently blocks public monitoring with a security check",
     "monster": "Monster currently blocks public monitoring with a security check",
 }
+# Integrations that cannot work today and fail by design. JobTeaser is listed in
+# RESTRICTED for public search but is monitored through its dedicated browser.
+UNAVAILABLE = tuple(source for source in RESTRICTED if source != "jobteaser")
 
 
 def parse_wttj(payload):
@@ -100,7 +105,7 @@ def parse_francetravail(html):
     return jobs
 
 
-async def fetch_extended(client, search: SearchInput):
+async def fetch_extended(client, search: SearchInput, offset: int = 0):
     if search.source in EMPLOYERS:
         from app.employers import fetch_employer
 
@@ -130,7 +135,12 @@ async def fetch_extended(client, search: SearchInput):
             )
         url = "https://api.welcometothejungle.com/api/v3/public/jobs?" + urlencode(params)
     else:
-        params = {"motsCles": keyword, "offresPartenaires": "true", "range": "0-19", "tri": "0"}
+        params = {
+            "motsCles": keyword,
+            "offresPartenaires": "true",
+            "range": f"{offset}-{offset + FRANCE_TRAVAIL_PAGE - 1}",
+            "tri": "0",
+        }
         if search.contract == "Alternance":
             params["motsCles"] += " alternance"
         url = "https://candidat.francetravail.fr/offres/recherche?" + urlencode(params)
@@ -143,6 +153,8 @@ async def fetch_extended(client, search: SearchInput):
             f"Source access restricted (HTTP {response.status_code}); monitoring will back off", 300
         )
     if response.status_code != 200:
+        if offset and response.status_code in (204, 400, 404, 416):
+            return PageJobs()
         raise SourceError(f"Source returned HTTP {response.status_code}")
     if search.source == "wttj":
         try:
@@ -153,13 +165,21 @@ async def fetch_extended(client, search: SearchInput):
         jobs = await asyncio.to_thread(
             parse_francetravail, response.content.decode("utf-8", errors="replace")
         )
-    return [
+    matching = [
         job
         for job in jobs
         if is_french_location(job.location)
-        and job.matches(search)
+        and job.match_tier(search)
         and (
             normalize(search.location) in ("france", "any", "")
             or normalize(search.location) in normalize(job.location)
         )
     ]
+    if search.source != "francetravail":
+        return matching
+    return PageJobs(
+        matching,
+        [job.key for job in jobs],
+        len(jobs) >= FRANCE_TRAVAIL_PAGE,
+        offset + FRANCE_TRAVAIL_PAGE,
+    )

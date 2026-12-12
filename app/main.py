@@ -1,3 +1,4 @@
+import asyncio
 import hashlib
 import json
 import logging
@@ -11,9 +12,11 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
+from pydantic import ValidationError
 
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
+from app.health import source_issues
 from app.models import (
     SOURCES,
     ApplicationStatus,
@@ -23,12 +26,16 @@ from app.models import (
     RecruiterBan,
     SearchInput,
     Source,
+    SynonymInput,
     TelegramSettings,
     TrackingCreate,
     TrackingUpdate,
     UserCreate,
 )
 from app.monitor import Monitor
+from app.preview import preview
+from app.providers import UNAVAILABLE
+from app.publication import publication_is_precise
 from app.store import Store
 from app.telegram import DeliveryError, Telegram
 
@@ -176,6 +183,12 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             "telegram_configured": store.telegram_settings(user_id)["configured"],
             "telegram_error": monitor.delivery_error.get(user_id),
             "source_gap_seconds": settings.source_gap,
+            "unavailable_sources": list(UNAVAILABLE),
+            # Failing or stalled long enough to alert; shown in the dashboard health strip.
+            "source_issues": source_issues(
+                store, monitor, user_id, time.time(), settings.failure_alert_seconds,
+                monitor.health.started_at,
+            ),
             "summary": store.summary(user_id),
             "searches": searches,
             "sources": [
@@ -189,16 +202,23 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         request: Request,
         limit: int = Query(default=100, ge=1, le=500),
         source: Source | None = None,
-        status: Literal["baseline", "pending", "sent", "failed"] | None = None,
+        status: Literal["baseline", "pending", "sent", "failed", "near_miss"] | None = None,
         q: str | None = Query(default=None, max_length=200),
         include_unmatched: bool = False,
         sort: Literal["discovered_desc", "published_desc", "published_asc"] = "discovered_desc",
+        opened: bool = False,
     ):
         jobs = request.app.state.store.jobs(
-            limit, source, status, q, request.state.user["id"], include_unmatched, sort
+            limit, source, status, q, request.state.user["id"], include_unmatched, sort,
+            opened_not_applied=opened,
+        )
+        names = request.app.state.store.job_search_names(
+            request.state.user["id"], [job["key"] for job in jobs]
         )
         for job in jobs:
             job.pop("user_id", None)
+            job["matched_searches"] = names.get(job["key"], [])
+            job["publication_precise"] = publication_is_precise(job, job["last_seen"])
         return jobs
 
     @app.post("/api/auth/login")
@@ -312,6 +332,12 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             raise HTTPException(404, "Recruiter not found")
         return {"ok": True}
 
+    @app.post("/api/jobs/{job_key}/opened")
+    async def mark_opened(job_key: str, request: Request):
+        if not request.app.state.store.mark_opened(job_key, request.state.user["id"]):
+            raise HTTPException(404, "Opportunity not found")
+        return {"key": job_key, "opened": True}
+
     @app.patch("/api/jobs/{job_key}/application")
     async def update_application(job_key: str, update: ApplicationUpdate, request: Request):
         if not request.app.state.store.set_applied(
@@ -371,6 +397,15 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             raise HTTPException(404, "Tracked application not found")
         return {"ok": True}
 
+    @app.post("/api/searches/preview")
+    async def preview_search(config: SearchInput, request: Request):
+        # Matching runs off the event loop so a large preview never delays scans or alerts.
+        payloads = request.app.state.store.recent_payloads(
+            time.time() - 86400, config.sources, request.state.user["id"]
+        )
+        result = await asyncio.to_thread(preview, payloads, config)
+        return {**result, "hours": 24}
+
     @app.post("/api/searches", status_code=201)
     async def add_search(config: SearchInput, request: Request):
         store = request.app.state.store
@@ -382,6 +417,24 @@ def create_app(settings: Settings | None = None, run_monitor=True):
     @app.put("/api/searches/{search_id}")
     async def update_search(search_id: int, config: SearchInput, request: Request):
         result = request.app.state.store.update_search(search_id, config, request.state.user["id"])
+        if not result:
+            raise HTTPException(404, "Search not found")
+        return result
+
+    @app.get("/api/jobs/{job_key}/term-suggestions")
+    async def term_suggestions(job_key: str, request: Request):
+        result = request.app.state.store.term_suggestions(job_key, request.state.user["id"])
+        if result is None:
+            raise HTTPException(404, "Offer not found")
+        return result
+
+    @app.post("/api/searches/{search_id}/synonyms")
+    async def add_synonyms(search_id: int, body: SynonymInput, request: Request):
+        store = request.app.state.store
+        try:
+            result = store.add_synonyms(search_id, body.terms, request.state.user["id"])
+        except ValidationError:
+            raise HTTPException(400, "A search can have at most 30 terms of 80 characters")
         if not result:
             raise HTTPException(404, "Search not found")
         return result

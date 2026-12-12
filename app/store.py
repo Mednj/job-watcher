@@ -7,8 +7,16 @@ import time
 from pathlib import Path
 
 from app.auth import hash_password, session_hash, verify_password
+from app.matching import suggestions
 from app.models import Job, SearchInput, normalize
 from app.publication import publication_sort_time
+
+# Ordinary failures (timeouts, HTTP 5xx, parser errors) retry within ten minutes so a
+# transient outage cannot hide new offers for an hour. Explicit restrictions such as
+# HTTP 429 with Retry-After still wait as long as the platform asks.
+FAILURE_BACKOFF_CAP_SECONDS = 600
+# Raw listing keys kept per search and source to recognize where the last scan ended.
+SEEN_RETENTION_SECONDS = 14 * 86400
 
 
 class Store:
@@ -133,7 +141,23 @@ class Store:
             );
             CREATE INDEX IF NOT EXISTS application_events_job
                 ON application_events(user_id,job_key,id);
+            CREATE TABLE IF NOT EXISTS search_seen (
+                search_id INTEGER NOT NULL REFERENCES searches(id) ON DELETE CASCADE,
+                source TEXT NOT NULL, job_key TEXT NOT NULL, seen_at REAL NOT NULL,
+                PRIMARY KEY(search_id, source, job_key)
+            );
+            CREATE TABLE IF NOT EXISTS health_alerts (
+                user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+                source TEXT NOT NULL, kind TEXT NOT NULL, since REAL NOT NULL,
+                alerted_at REAL NOT NULL, PRIMARY KEY(user_id, source)
+            );
+            CREATE TABLE IF NOT EXISTS app_state (key TEXT PRIMARY KEY, value TEXT NOT NULL);
         """)
+        if "failing_since" not in {
+            row[1] for row in self.db.execute("PRAGMA table_info(search_sources)")
+        }:
+            self.db.execute("ALTER TABLE search_sources ADD COLUMN failing_since REAL")
+            self.db.commit()
         if not self.db.execute("SELECT 1 FROM users LIMIT 1").fetchone():
             # The pre-multi-user access token becomes the initial admin password.
             # If local development has no token, localhost API access uses this admin implicitly.
@@ -162,6 +186,12 @@ class Store:
             self.db.execute(
                 "ALTER TABLE user_job_state ADD COLUMN detected_at REAL NOT NULL DEFAULT 0"
             )
+        if "match_tier" not in user_state_columns:
+            self.db.execute(
+                "ALTER TABLE user_job_state ADD COLUMN match_tier TEXT NOT NULL DEFAULT 'strong'"
+            )
+        if "opened_at" not in user_state_columns:
+            self.db.execute("ALTER TABLE user_job_state ADD COLUMN opened_at REAL")
         if "last_seen" not in user_state_columns:
             self.db.execute(
                 "ALTER TABLE user_job_state ADD COLUMN last_seen REAL NOT NULL DEFAULT 0"
@@ -190,7 +220,9 @@ class Store:
                 config = SearchInput.model_validate(json.loads(row["config"]))
                 for source in config.sources:
                     self.db.execute(
-                        "INSERT OR IGNORE INTO search_sources VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                        "INSERT OR IGNORE INTO search_sources(search_id,source,initialized,"
+                        "next_check,last_check,last_success,last_duration_ms,last_count,"
+                        "last_new,failures,error) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                         (
                             row["id"],
                             source,
@@ -457,9 +489,12 @@ class Store:
                 )
             self.db.execute(
                 "UPDATE search_sources SET initialized=CASE WHEN ? THEN 0 ELSE initialized END,"
-                "next_check=0,failures=0,error=NULL WHERE search_id=?",
+                "next_check=0,failures=0,error=NULL,failing_since=NULL WHERE search_id=?",
                 (changed, search_id),
             )
+            if changed:
+                # Listings seen under the old criteria are not a catch-up boundary.
+                self.db.execute("DELETE FROM search_seen WHERE search_id=?", (search_id,))
         return self.search(search_id, user_id)
 
     def delete_search(self, search_id, user_id=1):
@@ -522,11 +557,16 @@ class Store:
             or SearchInput.model_validate(current).for_source(config.source) != config
         ):
             return 0
-        jobs = [
-            job for job in jobs
-            if not self.is_banned(job.company, current["user_id"])
-            and (config.contract != "Stage" or job.matches(config))
-        ]
+        tiers = {}
+        for job in jobs:
+            # Fetchers already dropped irrelevant listings; a direct caller's job with no
+            # tier keeps the historical behavior of a full match.
+            tier = job.match_tier(config)
+            if config.contract == "Stage" and tier is None:
+                continue
+            if not self.is_banned(job.company, current["user_id"]):
+                tiers[job.key] = tier or "strong"
+        jobs = [job for job in jobs if job.key in tiers]
         now = time.time()
         new_count = 0
         with self.db:
@@ -545,14 +585,39 @@ class Store:
                 )
                 # Alert and application state belongs to a user, even when the listing
                 # itself was already found by another user's search.
+                # Near misses are kept for the dashboard but never alerted.
+                tier = tiers[job.key]
                 state_cursor = self.db.execute(
                     "INSERT OR IGNORE INTO user_job_state "
-                    "(user_id,job_key,status,detected_at,last_seen) VALUES (?,?,?,?,?)",
-                    (current["user_id"], job.key, "pending", now, now),
+                    "(user_id,job_key,status,detected_at,last_seen,match_tier) "
+                    "VALUES (?,?,?,?,?,?)",
+                    (
+                        current["user_id"],
+                        job.key,
+                        "near_miss" if tier == "near" else "pending",
+                        now,
+                        now,
+                        tier,
+                    ),
                 )
                 if state_cursor.rowcount:
-                    new_count += 1
+                    new_count += tier != "near"
                 else:
+                    # A near miss that now matches (e.g. a newly added term, or another
+                    # search) is alerted; a possible match confirmed as strong is relabeled.
+                    promoted = tier != "near" and self.db.execute(
+                        "UPDATE user_job_state SET status='pending',match_tier=?,"
+                        "detected_at=?,next_attempt=0 WHERE user_id=? AND job_key=? "
+                        "AND status='near_miss'",
+                        (tier, now, current["user_id"], job.key),
+                    ).rowcount
+                    new_count += bool(promoted)
+                    if tier == "strong":
+                        self.db.execute(
+                            "UPDATE user_job_state SET match_tier='strong' WHERE user_id=? "
+                            "AND job_key=? AND match_tier='possible'",
+                            (current["user_id"], job.key),
+                        )
                     self.db.execute(
                         "UPDATE user_job_state SET last_seen=? WHERE user_id=? AND job_key=?",
                         (now, current["user_id"], job.key),
@@ -566,8 +631,8 @@ class Store:
                 )
             self.db.execute(
                 "UPDATE search_sources SET initialized=1,last_check=?,last_success=?,next_check=?,"
-                "last_duration_ms=?,last_count=?,last_new=?,failures=0,error=NULL "
-                "WHERE search_id=? AND source=?",
+                "last_duration_ms=?,last_count=?,last_new=?,failures=0,error=NULL,"
+                "failing_since=NULL WHERE search_id=? AND source=?",
                 (
                     now,
                     now,
@@ -590,15 +655,101 @@ class Store:
             return 60
         failures = current["failures"] + 1
         delay = max(
-            retry_after or 0, min(3600, current["interval_seconds"] * 2 ** min(failures, 6))
+            retry_after or 0,
+            min(FAILURE_BACKOFF_CAP_SECONDS, current["interval_seconds"] * 2 ** min(failures, 6)),
         )
         with self.db:
             self.db.execute(
-                "UPDATE search_sources SET last_check=?,next_check=?,failures=?,error=? "
-                "WHERE search_id=? AND source=?",
-                (time.time(), time.time() + delay, failures, error, search_id, source),
+                "UPDATE search_sources SET last_check=?,next_check=?,failures=?,error=?,"
+                "failing_since=COALESCE(failing_since,?) WHERE search_id=? AND source=?",
+                (
+                    time.time(),
+                    time.time() + delay,
+                    failures,
+                    error,
+                    time.time(),
+                    search_id,
+                    source,
+                ),
             )
         return delay
+
+    def seen_any(self, search_id, source, keys):
+        """True when an earlier scan of this search already listed any of these keys."""
+        keys = list(keys)
+        for start in range(0, len(keys), 500):
+            chunk = keys[start : start + 500]
+            if self.db.execute(
+                "SELECT 1 FROM search_seen WHERE search_id=? AND source=? AND job_key IN ("
+                + ",".join("?" * len(chunk))
+                + ") LIMIT 1",
+                (search_id, source, *chunk),
+            ).fetchone():
+                return True
+        return False
+
+    def has_seen(self, search_id, source):
+        return bool(
+            self.db.execute(
+                "SELECT 1 FROM search_seen WHERE search_id=? AND source=? LIMIT 1",
+                (search_id, source),
+            ).fetchone()
+        )
+
+    def mark_seen(self, search_id, source, keys):
+        now = time.time()
+        with self.db:
+            self.db.executemany(
+                "INSERT INTO search_seen VALUES (?,?,?,?) ON CONFLICT(search_id,source,job_key) "
+                "DO UPDATE SET seen_at=excluded.seen_at",
+                [(search_id, source, key, now) for key in keys],
+            )
+            self.db.execute(
+                "DELETE FROM search_seen WHERE search_id=? AND source=? AND seen_at<?",
+                (search_id, source, now - SEEN_RETENTION_SECONDS),
+            )
+
+    def health_alerts(self, user_id):
+        return {
+            row["source"]: dict(row)
+            for row in self.db.execute("SELECT * FROM health_alerts WHERE user_id=?", (user_id,))
+        }
+
+    def save_health_alert(self, user_id, source, kind, since):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO health_alerts VALUES (?,?,?,?,?) ON CONFLICT(user_id,source) "
+                "DO UPDATE SET kind=excluded.kind,since=excluded.since,"
+                "alerted_at=excluded.alerted_at",
+                (user_id, source, kind, since, time.time()),
+            )
+
+    def clear_health_alert(self, user_id, source):
+        with self.db:
+            self.db.execute(
+                "DELETE FROM health_alerts WHERE user_id=? AND source=?", (user_id, source)
+            )
+
+    def get_state(self, key, default=None):
+        row = self.db.execute("SELECT value FROM app_state WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set_state(self, key, value):
+        with self.db:
+            self.db.execute(
+                "INSERT INTO app_state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET "
+                "value=excluded.value",
+                (key, str(value)),
+            )
+
+    def activity_since(self, user_id, since):
+        """New offers found and alerts sent for one account since a timestamp."""
+        row = self.db.execute(
+            "SELECT count(*), sum(status='sent' AND sent_at>=?) FROM user_job_state "
+            "WHERE user_id=? AND detected_at>=?",
+            (since, user_id, since),
+        ).fetchone()
+        return {"found": row[0] or 0, "sent": row[1] or 0}
 
     @staticmethod
     def decode_job(row):
@@ -610,7 +761,7 @@ class Store:
 
     def jobs(
         self, limit=100, source=None, status=None, query=None, user_id=1, include_unmatched=False,
-        sort="discovered_desc",
+        sort="discovered_desc", opened_not_applied=False,
     ):
         orders = {
             "discovered_desc": "state.detected_at DESC,jobs.key",
@@ -628,16 +779,21 @@ class Store:
             ],
             [user_id],
         )
+        if opened_not_applied:
+            clauses.append("state.opened_at IS NOT NULL AND state.applied=0")
         if source:
             clauses.append("jobs.source=?")
             params.append(source)
         if status:
             clauses.append("state.status=?")
             params.append(status)
+        else:
+            # Near misses have their own view; they are not discovered matches.
+            clauses.append("state.status!='near_miss'")
         if query:
             clauses.append("jobs.payload LIKE ?")
             params.append("%" + query + "%")
-        if not include_unmatched and status != "baseline":
+        if not include_unmatched and status not in ("baseline", "near_miss"):
             # Keep applied/tracked offers accessible, and preserve hidden records in history.
             clauses.append(
                 "(state.applied=1 OR EXISTS (SELECT 1 FROM application_tracking t "
@@ -650,7 +806,8 @@ class Store:
             "publication_sort_time(jobs.payload,jobs.last_seen) AS publication_sort_at,"
             "state.last_seen,"
             "state.status,state.attempts,state.next_attempt,state.sent_at,state.delivery_ms,"
-            "state.error,state.applied,EXISTS(SELECT 1 FROM application_tracking t "
+            "state.error,state.applied,state.opened_at,state.match_tier,"
+            "EXISTS(SELECT 1 FROM application_tracking t "
             "WHERE t.user_id=state.user_id AND t.job_key=jobs.key AND t.active=1) AS tracked "
             "FROM jobs "
             "JOIN user_job_state state ON state.job_key=jobs.key"
@@ -662,6 +819,49 @@ class Store:
         for job in result:
             job["user_id"] = user_id
         return result
+
+    def term_suggestions(self, key, user_id):
+        """New terms from a relevant offer's title, for each of the user's searches
+        that saw it. Returns None when the offer is unknown to this account."""
+        row = self.db.execute(
+            "SELECT jobs.payload FROM user_job_state state JOIN jobs ON jobs.key=state.job_key "
+            "WHERE state.user_id=? AND state.job_key=?",
+            (user_id, key),
+        ).fetchone()
+        if not row:
+            return None
+        title = json.loads(row["payload"])["title"]
+        result = []
+        for search_row in self.db.execute(
+            "SELECT s.id,s.config FROM searches s JOIN search_jobs sj ON sj.search_id=s.id "
+            "WHERE s.user_id=? AND sj.job_key=? ORDER BY s.id",
+            (user_id, key),
+        ):
+            config = SearchInput.model_validate_json(search_row["config"])
+            terms = suggestions(title, config.keywords, config.synonyms)
+            if terms:
+                result.append(
+                    {"search_id": search_row["id"], "search": config.name, "terms": terms}
+                )
+        return {"title": title, "searches": result}
+
+    def add_synonyms(self, search_id, terms, user_id):
+        current = self.search(search_id, user_id)
+        if not current:
+            return None
+        data = SearchInput.model_validate(current).model_dump()
+        data["synonyms"] = [*data["synonyms"], *terms]
+        return self.update_search(search_id, SearchInput.model_validate(data), user_id)
+
+    def mark_opened(self, key: str, user_id=1):
+        """Remember the first time this user opened an offer (for "Opened, not applied")."""
+        with self.db:
+            result = self.db.execute(
+                "UPDATE user_job_state SET opened_at=coalesce(opened_at,?) "
+                "WHERE job_key=? AND user_id=?",
+                (time.time(), key, user_id),
+            )
+        return bool(result.rowcount)
 
     def set_applied(self, key: str, applied: bool, user_id=1):
         with self.db:
@@ -814,7 +1014,7 @@ class Store:
         rows = self.db.execute(
             "SELECT jobs.key,jobs.source,jobs.payload,state.detected_at AS first_seen,"
             "state.last_seen,state.status,state.attempts,state.next_attempt,state.sent_at,"
-            "state.delivery_ms,state.error,"
+            "state.delivery_ms,state.error,state.match_tier,"
             "state.applied,state.user_id,users.telegram_token,users.telegram_chat_id,"
             + self.INTERNSHIP_ELIGIBLE + " AS internship_eligible "
             "FROM user_job_state state JOIN jobs ON jobs.key=state.job_key "
@@ -892,8 +1092,18 @@ class Store:
             if ordered_latencies
             else None
         )
+        near_misses = counts.pop("near_miss", 0)
+        # Real new offers only: the first-scan baseline and near misses are not "found".
+        found = self.db.execute(
+            "SELECT sum(detected_at>=?),max(detected_at) FROM user_job_state "
+            "WHERE user_id=? AND status IN ('pending','sent','failed')",
+            (time.time() - 86400, user_id),
+        ).fetchone()
         return {
+            "found_24h": found[0] or 0,
+            "last_found_at": found[1],
             "jobs": sum(counts.values()),
+            "near_miss": near_misses,
             "baseline": counts.get("baseline", 0),
             "pending": counts.get("pending", 0),
             "sent": counts.get("sent", 0),
@@ -905,3 +1115,34 @@ class Store:
             "p95_detection_to_delivery_ms": p95_latency,
             "delayed_delivery_count": sum(delay > 300_000 for delay in latencies),
         }
+
+    def job_search_names(self, user_id, keys):
+        """Map each job key to the names of this user's searches that matched it."""
+        names = {}
+        keys = list(dict.fromkeys(keys))
+        for start in range(0, len(keys), 500):
+            chunk = keys[start:start + 500]
+            rows = self.db.execute(
+                "SELECT sj.job_key,json_extract(s.config,'$.name') FROM search_jobs sj "
+                "JOIN searches s ON s.id=sj.search_id "
+                "WHERE s.user_id=? AND sj.job_key IN (" + ",".join("?" * len(chunk)) + ") "
+                "ORDER BY s.id",
+                [user_id, *chunk],
+            )
+            for key, name in rows:
+                names.setdefault(key, []).append(name)
+        return names
+
+    def recent_payloads(self, since, sources, user_id):
+        """Payloads of offers seen since `since` on `sources`, minus this user's bans."""
+        sources = list(sources)
+        return [
+            row[0]
+            for row in self.db.execute(
+                "SELECT payload FROM jobs WHERE first_seen>=? AND source IN ("
+                + ",".join("?" * len(sources))
+                + ") AND NOT EXISTS (SELECT 1 FROM user_bans b WHERE b.user_id=? "
+                "AND b.normalized=normalize_company(json_extract(jobs.payload, '$.company')))",
+                [since, *sources, user_id],
+            )
+        ]

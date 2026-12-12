@@ -82,36 +82,26 @@
               ＋ New search
             </button>
           </div>
-          <div class="stats">
-            <article class="stat">
-              <span>DISCOVERED JOBS</span><strong id="stat-jobs">0</strong
-              ><small>Across your saved searches</small>
+          <div
+            class="health-strip"
+            id="health-strip"
+            role="status"
+            aria-live="polite"
+          ></div>
+          <div class="kpis" id="kpis" role="group" aria-label="Headline numbers">
+            <article class="kpi">
+              <strong id="kpi-found">0</strong><span>New offers in 24 h</span>
             </article>
-            <article class="stat">
-              <span>ALERTS DELIVERED</span><strong id="stat-sent">0</strong
-              ><small id="stat-queue">No alerts waiting</small>
+            <article class="kpi">
+              <strong id="kpi-last">—</strong><span>Last offer found</span>
             </article>
-            <article class="stat">
-              <span>DETECTION → DELIVERY · MEDIAN</span
-              ><strong id="stat-latency">—</strong
-              ><small id="stat-latency-detail"
-                >Typical time after discovery</small
-              >
+            <article class="kpi">
+              <strong id="kpi-healthy">—</strong><span>Sources healthy</span>
             </article>
-            <article class="stat">
-              <span>ACTIVE SEARCHES</span><strong id="stat-searches">0</strong
-              ><small>Independent checks for every source.</small>
+            <article class="kpi">
+              <strong id="kpi-latency">—</strong><span>Median alert time</span>
             </article>
           </div>
-          <div class="section-heading">
-            <h2>Your connections</h2>
-            <span class="muted">A clear view of what’s running</span>
-          </div>
-          <div class="connections" id="connections"></div>
-          <details class="employer-panel" id="employer-connections-panel">
-            <summary>Company career sites <span id="employer-active-count" class="count">0 active</span></summary>
-            <div class="connections employer-connections" id="employer-connections"></div>
-          </details>
           <div id="telegram-banner" class="banner">
             <span>↗</span>
             <div>
@@ -129,7 +119,8 @@
             <div>
               <p class="eyebrow">THE LATEST ON YOUR RADAR</p>
               <h2>
-                Opportunities <span id="feed-count" class="count">0</span>
+                Opportunities <span id="feed-count" class="count">0</span
+                ><span id="feed-new-count" class="count new hidden"></span>
               </h2>
             </div>
             <div class="feed-tools">
@@ -159,9 +150,9 @@
               </select>
               <label class="sr-only" for="publication-sort">Sort offers by date</label>
               <select id="publication-sort">
+                <option value="discovered_desc" selected>Found: newest first</option>
                 <option value="published_desc">Published: newest first ↓</option>
                 <option value="published_asc">Published: oldest first ↑</option>
-                <option value="discovered_desc">Found: newest first</option>
               </select>
             </div>
           </div>
@@ -173,7 +164,9 @@
             <button class="active" data-status="">All discovered</button
             ><button data-status="sent">Alerted</button
             ><button data-status="pending">Waiting to send</button
+            ><button data-status="opened">Opened, not applied</button
             ><button data-status="baseline">Previously skipped</button
+            ><button data-status="near_miss">Near misses</button
             ><button data-status="failed">Delivery failed</button
             ><button data-status="history">All history</button>
           </div>
@@ -185,6 +178,42 @@
             dates; unknown dates appear last. Relative labels refer to the last
             source check.
           </p>
+          <details class="radar-details" id="radar-details">
+            <summary>
+              All sources and delivery stats
+              <span class="muted">Every connection, last success, and alert timing</span>
+            </summary>
+            <div class="stats">
+              <article class="stat">
+                <span>DISCOVERED JOBS</span><strong id="stat-jobs">0</strong
+                ><small>Across your saved searches</small>
+              </article>
+              <article class="stat">
+                <span>ALERTS DELIVERED</span><strong id="stat-sent">0</strong
+                ><small id="stat-queue">No alerts waiting</small>
+              </article>
+              <article class="stat">
+                <span>DETECTION → DELIVERY · MEDIAN</span
+                ><strong id="stat-latency">—</strong
+                ><small id="stat-latency-detail"
+                  >Typical time after discovery</small
+                >
+              </article>
+              <article class="stat">
+                <span>ACTIVE SEARCHES</span><strong id="stat-searches">0</strong
+                ><small>Independent checks for every source.</small>
+              </article>
+            </div>
+            <div class="section-heading">
+              <h2>Sources</h2>
+              <span class="muted">A clear view of what’s running</span>
+            </div>
+            <div class="connections" id="connections"></div>
+            <details class="employer-panel" id="employer-connections-panel">
+              <summary>Company career sites <span id="employer-active-count" class="count">0 active</span></summary>
+              <div class="connections employer-connections" id="employer-connections"></div>
+            </details>
+          </details>
         </section>
         <section class="page" id="page-searches">
           <div class="heading-row">
@@ -339,16 +368,17 @@
               <p class="eyebrow">WHAT REACHES YOU</p>
               <div class="message-preview">
                 <span class="telegram-label">JOB WATCHER · EXAMPLE ALERT</span>
-                <h3>New job · HelloWork</h3>
+                <h3>⚡ Published 3 min ago · HelloWork</h3>
                 <p>
-                  <b>Cloud Engineer · Alternance</b><br />Company name<br />📍
-                  Paris · 📄 Alternance
+                  <b>Cloud Engineer · Alternance</b><br />Company name · Paris ·
+                  Alternance<br />🔎 Cloud Paris · Strong match
                 </p>
                 <span class="preview-link">View & apply ↗</span>
               </div>
               <p class="muted">
-                Each alert includes the title, employer, location, available
-                contract information, and a direct link.
+                Each alert opens with how fresh the offer is, then the title,
+                employer, location, contract, the search that matched it with its
+                match tier, and a direct link.
               </p>
             </article>
           </div>
@@ -416,6 +446,14 @@
           </button>
         </div>
         <input type="hidden" id="search-id" />
+        <div class="templates" id="search-templates" role="group" aria-label="Start from a template">
+          <span class="muted">Start from:</span>
+          <button type="button" class="chip" data-template="Stage|DevOps">Stage DevOps</button>
+          <button type="button" class="chip" data-template="Alternance|Data">Alternance Data</button>
+          <button type="button" class="chip" data-template="Alternance|Cloud">Alternance Cloud</button>
+          <button type="button" class="chip" data-template="Stage|IT">Stage IT</button>
+          <button type="button" class="chip" data-template="CDI|DevOps">CDI DevOps</button>
+        </div>
         <label
           >Search name<input
             id="search-name"
@@ -426,6 +464,10 @@
         <div class="form-row">
           <fieldset class="platform-picker">
             <legend>Websites</legend>
+            <label class="checkbox-row all-boards"
+              ><input type="checkbox" id="search-all-boards" /> All working
+              boards</label
+            >
             <label class="checkbox-row"
               ><input type="checkbox" id="search-linkedin" checked />
               LinkedIn</label
@@ -435,20 +477,16 @@
               HelloWork</label
             >
             <label class="checkbox-row"
-              ><input type="checkbox" id="search-apec" />APEC — access
-              restricted</label
+              ><input type="checkbox" id="search-apec" />APEC — not available</label
             ><label class="checkbox-row"
-              ><input type="checkbox" id="search-glassdoor" />Glassdoor — access
-              restricted</label
+              ><input type="checkbox" id="search-glassdoor" />Glassdoor — not available</label
             ><label class="checkbox-row"
-              ><input type="checkbox" id="search-indeed" />Indeed — access
-              restricted</label
+              ><input type="checkbox" id="search-indeed" />Indeed — not available</label
             ><label class="checkbox-row"
               ><input type="checkbox" id="search-jobteaser" />JobTeaser —
               experimental browser session</label
             ><label class="checkbox-row"
-              ><input type="checkbox" id="search-monster" />Monster — access
-              restricted</label
+              ><input type="checkbox" id="search-monster" />Monster — not available</label
             ><label class="checkbox-row"
               ><input type="checkbox" id="search-wttj" />Welcome to the
               Jungle</label
@@ -470,9 +508,9 @@
               <div id="employer-options" class="employer-options"></div>
             </details>
             <p class="muted">
-              New sources inspect a limited result window. Five platforms
-              currently require an approved integration; selecting them reports
-              an availability error.
+              New sources inspect a limited result window. APEC, Glassdoor,
+              Indeed and Monster have no working integration yet, so they are
+              hidden here and shown in grey on the radar.
             </p>
           </fieldset>
           <label
@@ -531,10 +569,20 @@
           Comma-separated. Matches in the title, employer, or location are
           excluded.
         </p>
+        <label
+          >Also match <span class="muted">(optional)</span
+          ><input id="search-synonyms" placeholder="SRE, platform engineer"
+        /></label>
+        <p class="field-help">
+          Comma-separated. A title containing any of these terms counts as a
+          full match. Common variants (engineer/ingénieur, plurals, H/F) are
+          already recognized.
+        </p>
         <p class="info-note compact" id="contract-note">
           LinkedIn searches use French contract names as keywords; exact
           contract filtering is available on HelloWork.
         </p>
+        <p class="preview-note" id="search-preview" aria-live="polite"></p>
         <label class="checkbox-row"
           ><input type="checkbox" id="search-enabled" checked /> Start
           monitoring this search</label

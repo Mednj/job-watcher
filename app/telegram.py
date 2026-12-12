@@ -1,8 +1,11 @@
 import html
+import time
 
 import httpx
 
 from app.config import Settings
+from app.employer_catalog import EMPLOYERS
+from app.publication import publication_time
 
 
 class DeliveryError(Exception):
@@ -12,17 +15,58 @@ class DeliveryError(Exception):
         self.permanent = permanent
 
 
+SOURCE_NAMES = {
+    "linkedin": "LinkedIn",
+    "hellowork": "HelloWork",
+    "apec": "APEC",
+    "jobteaser": "JobTeaser",
+    "wttj": "Welcome to the Jungle",
+    "francetravail": "France Travail",
+    "polytech": "Career Polytech",
+    "quirecrute": "QuiRecrute",
+    **{key: value["name"] for key, value in EMPLOYERS.items()},
+}
+
+
+def freshness(job, now=None):
+    """First line of an alert: how long ago the offer was published, as far as we know."""
+    now = time.time() if now is None else now
+    try:
+        published, precise = publication_time(job, job.get("last_seen") or now)
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        published, precise = None, False
+    if published is not None and precise:
+        minutes = max(0, int((now - published) // 60))
+        if minutes < 60:
+            return "⚡ Published " + ("just now" if minutes < 1 else f"{minutes} min ago")
+        if minutes < 1440:
+            return f"🕒 Published {minutes // 60} h ago"
+    label = str(job.get("published_label") or "").strip()
+    if label:
+        return f"🕒 Published {label[:60]}"
+    return "🕒 Publication time not given"
+
+
 def format_message(job):
     def escape(value):
         return html.escape(str(value)[:400])
 
+    source = SOURCE_NAMES.get(job["source"], str(job["source"]).title())
+    details = " · ".join(
+        escape(value)
+        for value in (job.get("company"), job.get("location"), job.get("contract"))
+        if value and value != "Not listed"
+    )
+    # A possible match has every subject term but a different job type, or most of a
+    # long query; it is alerted at once but labeled so it can be judged quickly.
+    tier = "Possible match" if job.get("match_tier") == "possible" else "Strong match"
+    searches = ", ".join(job.get("matched_searches") or [])
+    context = f"🔎 {escape(searches)} · {tier}" if searches else f"🔎 {tier}"
     return (
-        f"<b>New job · {escape(job['source'].title())}</b>\n\n"
+        f"<b>{escape(freshness(job))}</b> · {escape(source)}\n"
         f"<b>{escape(job['title'])}</b>\n"
-        f"{escape(job['company'])}\n"
-        f"📍 {escape(job['location'])}\n"
-        f"📄 {escape(job['contract'])}\n"
-        f"Published: {escape(job.get('published_label') or 'Not provided')}\n\n"
+        f"{details}\n"
+        f"{context}\n"
         f'<a href="{html.escape(job["url"], quote=True)}">View &amp; apply</a>'
     )
 
