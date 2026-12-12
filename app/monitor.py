@@ -269,6 +269,11 @@ class Monitor:
         telegram_chat_id = job.get("telegram_chat_id", "")
         personal_bot = self.bot_for(user_id, telegram_token, telegram_chat_id)
         try:
+            try:
+                names = self.store.job_search_names(user_id, [job["key"]])
+            except Exception:  # Context is optional; never hold an alert back for it.
+                names = {}
+            job["matched_searches"] = names.get(job["key"], [])
             await personal_bot.send(format_message(job))
             self.store.delivery_sent(
                 job["user_id"], job["key"], (time.perf_counter() - start) * 1000
