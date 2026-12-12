@@ -12,11 +12,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from app.employer_catalog import EMPLOYERS
-from app.providers import RESTRICTED
-
-# Integrations that cannot work today and fail by design. JobTeaser is listed in
-# RESTRICTED for public search but is monitored through its dedicated browser.
-UNAVAILABLE = set(RESTRICTED) - {"jobteaser"}
+from app.providers import UNAVAILABLE
 
 NAMES = {
     "linkedin": "LinkedIn",

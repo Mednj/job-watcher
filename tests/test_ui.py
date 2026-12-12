@@ -247,7 +247,7 @@ def test_linkedin_pacing_is_visible_without_hiding_source_errors(page):
 
     page.route("**/api/status", status)
     page.reload()
-    page.get_by_text("Cooling down", exact=True).wait_for()
+    page.locator("#health-strip").get_by_text("Cooling down", exact=True).wait_for()
     page.get_by_role("button", name="Saved searches").click()
     page.locator("#searches").get_by_text("Source access restricted (HTTP 429)").wait_for()
     assert "Requests resume at least 60s apart" in page.locator("#searches").inner_text()
@@ -604,3 +604,150 @@ def test_employer_picker_is_collapsible_searchable_and_preserves_saved_choices_o
     assert page.evaluate("safeJobUrl('https://www.amazon.jobs/en/jobs/123/cloud')") != "#"
     assert page.evaluate("safeJobUrl('https://www.amazon.jobs.evil.example/123')") == "#"
     assert page.evaluate("trackingUrl('javascript:alert(1)')") == "#"
+
+
+def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
+    def status(route):
+        data = route.fetch().json()
+        now = time.time()
+        data["sources"] = [{
+            "source": "linkedin", "next_request": now + 600, "gap_seconds": 60,
+            "cooldown_until": now + 600, "pacing_status": "cooling_down",
+        }]
+        data["source_issues"] = {"hellowork": {"kind": "stalled", "since": now - 1200}}
+        data["searches"] = [{
+            "id": 998, "name": "Health test", "sources": ["linkedin", "hellowork", "apec"],
+            "keywords": "cloud", "location": "France", "contract": "any",
+            "interval_seconds": 60, "exclude_keywords": [], "enabled": True,
+            "initialized": True, "error": "apec: APEC search currently requires access approval",
+            "source_statuses": [
+                {"source": "apec", "initialized": False, "last_success": None, "last_count": 0,
+                 "last_new": 0, "last_duration_ms": None, "next_check": now + 3600,
+                 "error": "APEC search currently requires access approval"},
+                {"source": "hellowork", "initialized": True, "last_success": now - 30,
+                 "last_count": 3, "last_new": 0, "last_duration_ms": 300,
+                 "next_check": now + 30, "error": None},
+                {"source": "linkedin", "initialized": True, "last_success": now - 900,
+                 "last_count": 3, "last_new": 0, "last_duration_ms": 300,
+                 "next_check": now + 300, "error": None},
+            ],
+        }]
+        route.fulfill(json=data)
+
+    page.route("**/api/status", status)
+    page.reload()
+    strip = page.locator("#health-strip")
+    strip.get_by_text("Cooling down", exact=True).wait_for()
+    strip.get_by_text("Stalled", exact=True).wait_for()
+    assert "0 sources watching" in strip.inner_text()
+    assert strip.locator(".health-chip.warning").count() == 2
+    assert strip.locator(".health-chip.idle", has_text="1 not available").count() == 1
+    assert "Needs attention" not in strip.inner_text()
+    # The feed sits directly under the strip; stats and source cards are folded away.
+    order = page.evaluate(
+        "[...document.querySelectorAll("
+        "'#page-radar :is(#health-strip, .feed-header, #radar-details)')]"
+        ".map((el) => el.id || el.className)"
+    )
+    assert order == ["health-strip", "feed-header", "radar-details"]
+    assert not page.locator("#connections").is_visible()
+    strip.locator("[data-health-source='linkedin']").click()
+    page.locator("#connections").wait_for()
+    apec = page.locator("#connections .connection", has_text="APEC")
+    assert apec.locator(".badge.idle").inner_text() == "Not available"
+    page.get_by_role("button", name="Saved searches").click()
+    card = page.locator("#searches .search-card")
+    assert card.locator(".badge").first.inner_text() == "Watching"
+    assert "Not available" in card.inner_text()
+    assert "requires access approval" not in card.inner_text()
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.get_by_role("button", name="Opportunity radar").click()
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_dense_feed_marks_new_and_fresh_offers_with_matched_search(page):
+    now = time.time()
+    base = {
+        "source": "linkedin", "company": "Example", "location": "Paris",
+        "contract": "Alternance", "status": "sent", "error": None, "applied": False,
+        "url": "https://www.linkedin.com/jobs/view/1",
+    }
+    jobs = [
+        {**base, "key": "linkedin:1", "title": "Fresh cloud role", "first_seen": now - 60,
+         "published_label": "il y a 10 minutes", "publication_sort_at": now - 600,
+         "publication_precise": True, "matched_searches": ["Cloud Paris"]},
+        {**base, "key": "linkedin:2", "title": "Older cloud role", "first_seen": now - 7200,
+         "published_label": "aujourd'hui", "publication_sort_at": now - 60,
+         "publication_precise": False, "matched_searches": [], "match_tier": "possible"},
+    ]
+    # Leaving the page stores a new visit time, so seed it before each load.
+    page.add_init_script(f"localStorage.setItem('jw-last-visit', '{now - 1800}')")
+    page.route("**/api/jobs?*", lambda route: route.fulfill(json=jobs))
+    page.reload()
+    fresh = page.locator(".job", has_text="Fresh cloud role")
+    fresh.locator(".tag.new").wait_for()
+    assert fresh.locator(".tag.fresh").inner_text() == "<1h"
+    assert "⌕ Cloud Paris" in fresh.inner_text()
+    older = page.locator(".job", has_text="Older cloud role")
+    assert older.locator(".tag").all_inner_texts() == ["Possible match"]
+    assert page.locator("#feed-new-count").inner_text() == "1 new"
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+
+
+def test_headline_numbers_opened_filter_and_search_form_helpers(page):
+    now = time.time()
+
+    def status(route):
+        data = route.fetch().json()
+        data["summary"].update({"found_24h": 7, "last_found_at": now - 240,
+                                "median_detection_to_delivery_ms": 4200})
+        route.fulfill(json=data)
+
+    requests = []
+
+    def jobs(route):
+        requests.append(route.request.url)
+        route.fulfill(json=[])
+
+    page.route("**/api/status", status)
+    page.route("**/api/jobs?*", jobs)
+    page.reload()
+    page.locator("#kpi-found").get_by_text("7", exact=True).wait_for()
+    assert page.locator("#kpi-last").inner_text() == "4m ago"
+    assert page.locator("#kpi-latency").inner_text() == "4.2s"
+    page.get_by_role("button", name="Opened, not applied").click()
+    page.wait_for_function(
+        "document.querySelector('[data-status=opened]').classList.contains('active')"
+    )
+    page.wait_for_timeout(300)
+    assert "opened=true" in requests[-1]
+
+    previews = []
+
+    def preview(route):
+        previews.append(route.request.post_data_json)
+        route.fulfill(json={"total": 14, "strong": 12, "possible": 2, "hours": 24})
+
+    page.route("**/api/searches/preview", preview)
+    page.get_by_role("button", name="New search").first.click()
+    assert not page.locator("#search-apec").is_visible()
+    # New searches start on every working board.
+    assert page.locator("#search-all-boards").is_checked()
+    page.locator("#search-all-boards").uncheck()
+    assert not page.locator("#search-linkedin").is_checked()
+    page.locator("#search-all-boards").check()
+    for source in ("linkedin", "hellowork", "wttj", "francetravail", "polytech", "quirecrute"):
+        assert page.locator(f"#search-{source}").is_checked()
+    assert not page.locator("#search-jobteaser").is_checked()
+    page.get_by_role("button", name="Alternance Data").click()
+    assert page.locator("#search-keywords").input_value() == "Data"
+    assert page.locator("#search-contract").input_value() == "Alternance"
+    page.locator("#search-preview").get_by_text(
+        "This search would have matched 14 offers seen in the last 24 h (2 possible)."
+    ).wait_for()
+    assert previews[-1]["keywords"] == "Data"
+    page.locator("#search-linkedin").uncheck()
+    assert page.locator("#search-all-boards").is_checked() is False
+    page.set_viewport_size({"width": 390, "height": 844})
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")

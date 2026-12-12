@@ -71,7 +71,7 @@ def test_possible_matches_are_alerted_and_labeled(keywords, title):
     assert score(title, keywords)[0] == "possible"
     assert job(title).matches(search(keywords))
     message = format_message({**job(title).to_dict(), "match_tier": "possible"})
-    assert message.startswith("<b>Possible match · Linkedin</b>")
+    assert "\n🔎 Possible match\n" in message
 
 
 @pytest.mark.parametrize(
@@ -152,7 +152,7 @@ def test_possible_match_is_alerted_with_its_label(store):
     assert store.record_scan(saved["id"], config, [job("Architecte Cloud", "3")], 1) == 1
     pending = store.next_delivery()
     assert pending["match_tier"] == "possible"
-    assert format_message(pending).startswith("<b>Possible match")
+    assert "Possible match" in format_message(pending).splitlines()[3]
 
 
 def test_api_feedback_flow(tmp_path):

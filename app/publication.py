@@ -71,23 +71,35 @@ def relative_time(label, observed_at):
     return observed_at - seconds, UNITS[match[2]] < 86400
 
 
+def publication_time(job, observed_at):
+    """Return (timestamp, precise); precise means accurate to within an hour or so."""
+    reported = job.get("published_at")
+    absolute = None
+    if isinstance(reported, str):
+        try:
+            parsed = datetime.fromisoformat(reported.replace("Z", "+00:00"))
+            absolute = parsed.replace(tzinfo=parsed.tzinfo or UTC).timestamp()
+        except (ValueError, OverflowError):
+            pass
+    relative, subday = relative_time(job.get("published_label") or "", observed_at)
+    # A date-only value cannot distinguish two offers published hours apart.
+    if absolute is not None:
+        date_only = bool(re.fullmatch(r"\d{4}-\d{2}-\d{2}", reported))
+        if date_only and relative is not None and subday:
+            return relative, True
+        return absolute, not date_only
+    return relative, subday
+
+
 def publication_sort_time(payload, observed_at):
     try:
-        job = json.loads(payload)
-        reported = job.get("published_at")
-        absolute = None
-        if isinstance(reported, str):
-            try:
-                parsed = datetime.fromisoformat(reported.replace("Z", "+00:00"))
-                absolute = parsed.replace(tzinfo=parsed.tzinfo or UTC).timestamp()
-            except (ValueError, OverflowError):
-                pass
-        relative, subday = relative_time(job.get("published_label") or "", observed_at)
-        # A date-only value cannot distinguish two offers published hours apart.
-        if absolute is not None:
-            if re.fullmatch(r"\d{4}-\d{2}-\d{2}", reported) and relative is not None and subday:
-                return relative
-            return absolute
-        return relative
+        return publication_time(json.loads(payload), observed_at)[0]
     except (ValueError, TypeError, AttributeError, OverflowError):
         return None
+
+
+def publication_is_precise(job, observed_at):
+    try:
+        return publication_time(job, observed_at)[1]
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        return False
