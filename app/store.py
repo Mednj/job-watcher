@@ -195,6 +195,8 @@ class Store:
             self.db.execute(
                 "ALTER TABLE user_job_state ADD COLUMN match_tier TEXT NOT NULL DEFAULT 'strong'"
             )
+        if "feedback" not in user_state_columns:
+            self.db.execute("ALTER TABLE user_job_state ADD COLUMN feedback TEXT")
         if "opened_at" not in user_state_columns:
             self.db.execute("ALTER TABLE user_job_state ADD COLUMN opened_at REAL")
         if "last_seen" not in user_state_columns:
@@ -393,6 +395,36 @@ class Store:
                 self.db.execute(
                     "DELETE FROM user_bans WHERE user_id=? AND normalized=?",
                     (user_id, normalize(name)),
+                ).rowcount
+            )
+
+    # Telegram alert buttons (Applied / Not relevant / Block company).
+    def bot_users(self):
+        """Active accounts with their own bot, plus the admin (env bot fallback)."""
+        return [
+            dict(row)
+            for row in self.db.execute(
+                "SELECT id,telegram_token,telegram_chat_id FROM users WHERE active=1 "
+                "AND ((telegram_token!='' AND telegram_chat_id!='') OR id=1) ORDER BY id"
+            )
+        ]
+
+    def alert_job(self, user_id, job_id):
+        """The job behind an alert button, only if this account has it."""
+        row = self.db.execute(
+            "SELECT jobs.key,json_extract(jobs.payload,'$.company') AS company FROM jobs "
+            "JOIN user_job_state state ON state.job_key=jobs.key AND state.user_id=? "
+            "WHERE jobs.rowid=?",
+            (user_id, job_id),
+        ).fetchone()
+        return dict(row) if row else None
+
+    def set_feedback(self, key, feedback, user_id=1):
+        with self.db:
+            return bool(
+                self.db.execute(
+                    "UPDATE user_job_state SET feedback=? WHERE job_key=? AND user_id=?",
+                    (feedback, key, user_id),
                 ).rowcount
             )
 
@@ -845,7 +877,7 @@ class Store:
             "publication_sort_time(jobs.payload,jobs.last_seen) AS publication_sort_at,"
             "state.last_seen,"
             "state.status,state.attempts,state.next_attempt,state.sent_at,state.delivery_ms,"
-            "state.error,state.applied,state.opened_at,state.match_tier,"
+            "state.error,state.applied,state.opened_at,state.feedback,state.match_tier,"
             + self.PRIORITY + " AS priority,"
             "EXISTS(SELECT 1 FROM application_tracking t "
             "WHERE t.user_id=state.user_id AND t.job_key=jobs.key AND t.active=1) AS tracked "
@@ -1052,8 +1084,9 @@ class Store:
             else ""
         )
         rows = self.db.execute(
-            "SELECT jobs.key,jobs.source,jobs.payload,state.detected_at AS first_seen,"
-            "state.last_seen,state.status,state.attempts,state.next_attempt,state.sent_at,"
+            "SELECT jobs.rowid AS job_id,jobs.key,jobs.source,jobs.payload,"
+            "state.detected_at AS first_seen,state.last_seen,state.status,state.attempts,"
+            "state.next_attempt,state.sent_at,"
             "state.delivery_ms,state.error,state.match_tier," + self.PRIORITY + " AS priority,"
             "state.applied,state.user_id,users.telegram_token,users.telegram_chat_id,"
             + self.INTERNSHIP_ELIGIBLE + " AS internship_eligible "

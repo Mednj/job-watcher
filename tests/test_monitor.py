@@ -156,7 +156,7 @@ async def test_delivery_retries_and_records_latency(store):
     monitor = Monitor(store, Settings())
 
     class RetryBot:
-        async def send(self, message):
+        async def send(self, message, buttons=None):
             raise DeliveryError("Rate limited", 30)
 
     monitor.telegram = RetryBot()
@@ -168,7 +168,7 @@ async def test_delivery_retries_and_records_latency(store):
     assert pending["next_attempt"] > time.time() + 25
 
     class WorkingBot:
-        async def send(self, message):
+        async def send(self, message, buttons=None):
             return 1
 
     monitor.telegram = WorkingBot()
