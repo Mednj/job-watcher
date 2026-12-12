@@ -9,6 +9,11 @@
     <!-- employer-catalog -->
     <script src="/static/app.js" defer></script>
     <script src="/static/tracking.js" defer></script>
+    <script src="/static/i18n.js" defer></script>
+    <link rel="manifest" href='/static/manifest.webmanifest' />
+    <link rel="icon" href='/static/icon.svg' type="image/svg+xml" />
+    <link rel="apple-touch-icon" href='/static/icon-192.png' />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
   </head>
   <body>
     <div class="shell">
@@ -56,6 +61,9 @@
             <span id="worker-label">Connecting to your radar…</span></span
           ><span class="account-actions"
             ><span id="current-user"></span
+            ><button class="text-button" id="language-toggle" type="button" lang="fr">
+              Français
+            </button
             ><button
               class="text-button"
               id="theme-toggle"
