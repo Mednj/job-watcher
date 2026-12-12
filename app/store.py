@@ -1093,3 +1093,20 @@ class Store:
             "p95_detection_to_delivery_ms": p95_latency,
             "delayed_delivery_count": sum(delay > 300_000 for delay in latencies),
         }
+
+    def job_search_names(self, user_id, keys):
+        """Map each job key to the names of this user's searches that matched it."""
+        names = {}
+        keys = list(dict.fromkeys(keys))
+        for start in range(0, len(keys), 500):
+            chunk = keys[start:start + 500]
+            rows = self.db.execute(
+                "SELECT sj.job_key,json_extract(s.config,'$.name') FROM search_jobs sj "
+                "JOIN searches s ON s.id=sj.search_id "
+                "WHERE s.user_id=? AND sj.job_key IN (" + ",".join("?" * len(chunk)) + ") "
+                "ORDER BY s.id",
+                [user_id, *chunk],
+            )
+            for key, name in rows:
+                names.setdefault(key, []).append(name)
+        return names

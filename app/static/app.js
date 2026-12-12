@@ -9,6 +9,17 @@ const state = {
   refreshPending: false,
 };
 const themePreferenceKey = "jw-theme";
+// "New" means found since the previous visit; the cutoff moves when the tab is left.
+const lastVisitKey = "jw-last-visit";
+let newCutoff = Number(localStorage.getItem(lastVisitKey)) || Date.now() / 1000 - 3600;
+const isNewJob = (job) => !job.applied && job.first_seen > newCutoff;
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) localStorage.setItem(lastVisitKey, String(Date.now() / 1000));
+  else newCutoff = Number(localStorage.getItem(lastVisitKey)) || newCutoff;
+});
+window.addEventListener("pagehide", () =>
+  localStorage.setItem(lastVisitKey, String(Date.now() / 1000)),
+);
 function setTheme(theme) {
   const light = theme === "light";
   document.documentElement.dataset.theme = light ? "light" : "dark";
@@ -77,7 +88,7 @@ const safeJobUrl = (value) => {
 };
 const sourceName = (source) => sourceNames[source] || source;
 const logo = (source) =>
-  `<span class="source-logo ${esc(source)}">${esc(sourceName(source).slice(0, 2))}</span>`;
+  `<span class="source-logo ${esc(source)}" data-source="${esc(source)}">${esc(sourceName(source).slice(0, 2))}</span>`;
 const date = (timestamp) =>
   timestamp
     ? new Date(timestamp * 1000).toLocaleString([], {
@@ -160,6 +171,52 @@ function page(name) {
     .querySelectorAll("[data-page]")
     .forEach((el) => el.classList.toggle("active", el.dataset.page === name));
 }
+const isUnavailable = (source) =>
+  (state.status?.unavailable_sources || []).includes(source);
+// One status per source, shared by the health strip and the connection cards.
+function sourceHealth(source, active) {
+  const searches = active
+      .filter((x) => x.sources.includes(source))
+      .map((x) => ({ ...x, ...x.source_statuses.find((t) => t.source === source) })),
+    errors = searches.filter((x) => x.error),
+    latest = Math.max(0, ...searches.map((x) => x.last_success || 0)),
+    pacing = state.status.sources.find((x) => x.source === source),
+    cooling = searches.length && pacing?.pacing_status === "cooling_down",
+    unavailable = isUnavailable(source),
+    issue = state.status.source_issues?.[source];
+  const [label, tone, problem] = !searches.length
+    ? ["No searches", "idle", false]
+    : unavailable
+      ? ["Not available", "idle", false]
+      : cooling
+        ? ["Cooling down", "warning", true]
+        : errors.length || issue?.kind === "failing"
+          ? ["Needs attention", "warning", true]
+          : issue?.kind === "stalled"
+            ? ["Stalled", "warning", true]
+            : !latest
+              ? ["Starting", "idle", false]
+              : ["Monitoring", "", false];
+  return { searches, errors, latest, unavailable, label, tone, problem };
+}
+function renderHealthStrip(active) {
+  const watched = sources
+    .map((source) => ({ source, ...sourceHealth(source, active) }))
+    .filter((h) => h.searches.length);
+  const ok = watched.filter((h) => h.label === "Monitoring"),
+    problems = watched.filter((h) => h.problem),
+    starting = watched.filter((h) => h.label === "Starting"),
+    unavailable = watched.filter((h) => h.unavailable),
+    latest = Math.max(0, ...watched.map((h) => h.latest));
+  const tone = !state.status.monitor_running || problems.length ? "warning" : "";
+  const summary = !watched.length
+    ? "No source is being watched yet"
+    : `${ok.length} ${ok.length === 1 ? "source" : "sources"} watching${latest ? ` · last success ${esc(age(latest))}` : ""}`;
+  const chip = (h) =>
+    `<button type="button" class="health-chip ${h.tone}" data-health-source="${esc(h.source)}" title="${esc(h.errors[0]?.error || h.label)}"><b>${esc(sourceName(h.source))}</b> <span>${h.label}</span></button>`;
+  $("health-strip").className = `health-strip ${tone}`;
+  $("health-strip").innerHTML = `<span class="health-summary"><span class="dot${tone ? " error" : ""}"></span>${state.status.monitor_running ? summary : "Monitoring stopped"}</span>${problems.map(chip).join("")}${starting.length ? `<span class="health-chip idle"><span>${starting.length} starting</span></span>` : ""}${unavailable.length ? `<span class="health-chip idle" title="${esc(unavailable.map((h) => sourceName(h.source)).join(", "))}: no working integration yet"><span>${unavailable.length} not available</span></span>` : ""}<button type="button" class="text-button health-details" data-health-source="">All sources</button>`;
+}
 function renderStatus() {
   const s = state.status,
     summary = s.summary,
@@ -189,27 +246,10 @@ function renderStatus() {
   $("updated").textContent =
     `UPDATED ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
   const renderConnection = (source) => {
-      const searches = active
-          .filter((x) => x.sources.includes(source))
-          .map((x) => ({
-            ...x,
-            ...x.source_statuses.find((t) => t.source === source),
-          })),
-        errors = searches.filter((x) => x.error),
-        latest = Math.max(0, ...searches.map((x) => x.last_success || 0));
-      const pacing = s.sources.find((x) => x.source === source);
-      const cooling = searches.length && pacing?.pacing_status === "cooling_down";
-      const badge = cooling
-        ? "Cooling down"
-        : errors.length
-        ? "Needs attention"
-        : !searches.length
-          ? "No searches"
-          : !latest
-            ? "Starting"
-            : "Monitoring";
-      return `<article class="connection">${logo(source)}<div><h3>${sourceName(source)}</h3><p>${searches.length} active ${searches.length === 1 ? "search" : "searches"} · ${latest ? `Last success ${esc(age(latest))}` : "Awaiting first scan"}</p>${searches.length ? pacingDescription(source) : ""}</div><span class="badge ${errors.length || cooling ? "warning" : !searches.length ? "idle" : ""}">${badge}</span></article>`;
-    };
+    const h = sourceHealth(source, active);
+    return `<article class="connection${h.unavailable ? " unavailable" : ""}">${logo(source)}<div><h3>${sourceName(source)}</h3><p>${h.searches.length} active ${h.searches.length === 1 ? "search" : "searches"} · ${h.unavailable ? "No working integration yet" : h.latest ? `Last success ${esc(age(h.latest))}` : "Awaiting first scan"}</p>${h.searches.length && !h.unavailable ? pacingDescription(source) : ""}</div><span class="badge ${h.tone}">${h.label}</span></article>`;
+  };
+  renderHealthStrip(active);
   $("connections").innerHTML = sources.filter((key) => !employerCatalog[key]).map(renderConnection).join("");
   $("employer-connections").innerHTML = employerSources.map(renderConnection).join("");
   $("employer-active-count").textContent = `${employerSources.filter((key) => active.some((search) => search.sources.includes(key))).length} active`;
@@ -250,19 +290,30 @@ function renderJobs() {
     failed: ["Delivery failed", "warning"],
     near_miss: ["Near miss · not alerted", "idle"],
   };
+  const now = Date.now() / 1000;
+  const newCount = state.jobs.filter((job) => isNewJob(job)).length;
+  $("feed-new-count").textContent = `${newCount} new`;
+  $("feed-new-count").classList.toggle("hidden", !newCount);
   $("jobs").innerHTML = state.jobs
     .map((job) => {
       const badge = badges[job.status] || ["Unknown", "idle"];
       const possible =
         job.match_tier === "possible"
-          ? '<span class="badge warning" title="Every subject term matches, but the job type differs">Possible match</span>'
+          ? '<span class="tag possible" title="Every subject term matches, but the job type differs">Possible match</span>'
           : "";
       const feedback =
         job.status === "near_miss" || job.match_tier === "possible"
           ? `<button class="text-button" data-relevant="${esc(job.key)}">Relevant? Improve my search</button><div class="term-suggestions" data-suggestions-for="${esc(job.key)}"></div>`
           : "";
       const safeUrl = safeJobUrl(job.url);
-      return `<article class="job${job.applied ? " applied" : ""}">${logo(job.source)}<div class="job-main"><h3><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(job.title)}</a></h3><p class="job-company">${esc(job.company)}</p><div class="job-meta"><span>⌖ ${esc(job.location)}</span><span class="job-contract">${esc(job.contract)}</span><span>${sourceName(job.source)}</span>${job.published_label ? `<span>Published ${esc(job.published_label)}</span>` : ""}</div>${job.error ? `<p class="search-error">${esc(job.error)}</p>` : ""}${feedback}${job.applied ? `<button class="text-button" data-track-offer="${esc(job.key)}">${job.tracked ? "View progress" : "Track application"}</button>` : ""}</div><div class="job-right">${job.applied ? '<div class="application-status"><span>✓ Applied</span><span aria-hidden="true">·</span><button aria-label="Undo applied" data-job-undo="' + esc(job.key) + '">Undo</button></div>' : `${possible}<span class="badge ${badge[1]}">${badge[0]}</span>`}<small>Found ${esc(age(job.first_seen))}</small><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">View & apply ↗</a></div></article>`;
+      const fresh = job.publication_precise && job.publication_sort_at &&
+        now - job.publication_sort_at < 3600;
+      const freshTag = fresh ? '<span class="tag fresh" title="Published less than an hour ago">&lt;1h</span>' : "";
+      const newTag = isNewJob(job) ? '<span class="tag new" title="Found since your last visit">New</span>' : "";
+      const matched = (job.matched_searches || []).length
+        ? `<span class="job-search" title="Matched by your saved search">⌕ ${esc(job.matched_searches.join(", "))}</span>`
+        : "";
+      return `<article class="job${job.applied ? " applied" : ""}${newTag ? " is-new" : ""}">${logo(job.source)}<div class="job-main"><h3><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(job.title)}</a>${newTag}${freshTag}${possible}</h3><div class="job-meta"><span class="job-company">${esc(job.company)}</span><span>⌖ ${esc(job.location)}</span>${job.contract ? `<span class="job-contract">${esc(job.contract)}</span>` : ""}<span>${esc(sourceName(job.source))}</span>${job.published_label ? `<span>Published ${esc(job.published_label)}</span>` : ""}${matched}</div>${job.error ? `<p class="search-error">${esc(job.error)}</p>` : ""}${feedback}${job.applied ? `<button class="text-button" data-track-offer="${esc(job.key)}">${job.tracked ? "View progress" : "Track application"}</button>` : ""}</div><div class="job-right">${job.applied ? '<div class="application-status"><span>✓ Applied</span><span aria-hidden="true">·</span><button aria-label="Undo applied" data-job-undo="' + esc(job.key) + '">Undo</button></div>' : `<span class="badge ${badge[1]}">${badge[0]}</span>`}<small>Found ${esc(age(job.first_seen))}</small><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">View & apply ↗</a></div></article>`;
     })
     .join("");
 }
@@ -281,13 +332,15 @@ function renderSearches() {
   $("searches").innerHTML = searches.length
     ? searches
         .map((s) => {
+          // Placeholder sources always report an error; only real breakage is orange.
+          const broken = s.source_statuses.some((t) => t.error && !isUnavailable(t.source));
           const health = s.source_statuses
             .map(
               (t) =>
-                `<div class="search-health"><b>${sourceName(t.source)}</b> · ${!s.enabled ? "Paused" : t.error ? "Needs attention" : t.initialized ? "Watching" : "First scan pending"}<br>Last success: ${esc(date(t.last_success))} · ${t.last_count} matches · ${t.last_new} new alerts${t.last_duration_ms != null ? ` · ${(t.last_duration_ms / 1000).toFixed(2)}s scan` : ""}<br>${s.enabled ? `Next eligible check: ${esc(date(Math.max(t.next_check, state.status.sources.find((x) => x.source === t.source)?.next_request || 0)))}` : ""}${t.error ? `<p class="search-error">${esc(t.error)}</p>` : ""}${s.enabled ? pacingDescription(t.source) : ""}</div>`,
+                `<div class="search-health"><b>${sourceName(t.source)}</b> · ${!s.enabled ? "Paused" : isUnavailable(t.source) ? "Not available · no working integration yet" : t.error ? "Needs attention" : t.initialized ? "Watching" : "First scan pending"}<br>Last success: ${esc(date(t.last_success))} · ${t.last_count} matches · ${t.last_new} new alerts${t.last_duration_ms != null ? ` · ${(t.last_duration_ms / 1000).toFixed(2)}s scan` : ""}<br>${s.enabled ? `Next eligible check: ${esc(date(Math.max(t.next_check, state.status.sources.find((x) => x.source === t.source)?.next_request || 0)))}` : ""}${t.error && !isUnavailable(t.source) ? `<p class="search-error">${esc(t.error)}</p>` : ""}${s.enabled ? pacingDescription(t.source) : ""}</div>`,
             )
             .join("");
-          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3>${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${s.error ? "warning" : !s.enabled ? "idle" : ""}">${!s.enabled ? "Paused" : s.error ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b>${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${health}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
+          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3>${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b>${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${health}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
         })
         .join("")
     : empty(
@@ -373,6 +426,15 @@ document.addEventListener("click", async (event) => {
     page(button.dataset.page);
     if (button.dataset.page === "users") refreshUsers();
     if (button.dataset.page === "delivery") loadTelegramSettings();
+  }
+  if (button.hasAttribute("data-health-source")) {
+    $("radar-details").open = true;
+    const key = button.dataset.healthSource;
+    if (employerCatalog[key]) $("employer-connections-panel").open = true;
+    const target = key
+      ? document.querySelector(`.connection [data-source="${CSS.escape(key)}"]`)?.closest(".connection")
+      : null;
+    (target || $("radar-details")).scrollIntoView({ behavior: "smooth", block: "start" });
   }
   if (button.dataset.close) $(button.dataset.close).close();
   if (button.dataset.action === "new-search") searchDialog();

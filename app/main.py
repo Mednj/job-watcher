@@ -15,6 +15,7 @@ from pydantic import ValidationError
 
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
+from app.health import source_issues
 from app.models import (
     SOURCES,
     ApplicationStatus,
@@ -31,6 +32,8 @@ from app.models import (
     UserCreate,
 )
 from app.monitor import Monitor
+from app.providers import UNAVAILABLE
+from app.publication import publication_is_precise
 from app.store import Store
 from app.telegram import DeliveryError, Telegram
 
@@ -178,6 +181,12 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             "telegram_configured": store.telegram_settings(user_id)["configured"],
             "telegram_error": monitor.delivery_error.get(user_id),
             "source_gap_seconds": settings.source_gap,
+            "unavailable_sources": list(UNAVAILABLE),
+            # Failing or stalled long enough to alert; shown in the dashboard health strip.
+            "source_issues": source_issues(
+                store, monitor, user_id, time.time(), settings.failure_alert_seconds,
+                monitor.health.started_at,
+            ),
             "summary": store.summary(user_id),
             "searches": searches,
             "sources": [
@@ -199,8 +208,13 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         jobs = request.app.state.store.jobs(
             limit, source, status, q, request.state.user["id"], include_unmatched, sort
         )
+        names = request.app.state.store.job_search_names(
+            request.state.user["id"], [job["key"] for job in jobs]
+        )
         for job in jobs:
             job.pop("user_id", None)
+            job["matched_searches"] = names.get(job["key"], [])
+            job["publication_precise"] = publication_is_precise(job, job["last_seen"])
         return jobs
 
     @app.post("/api/auth/login")

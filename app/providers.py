@@ -27,6 +27,9 @@ RESTRICTED = {
     "jobteaser": "JobTeaser currently blocks public monitoring with a security check",
     "monster": "Monster currently blocks public monitoring with a security check",
 }
+# Integrations that cannot work today and fail by design. JobTeaser is listed in
+# RESTRICTED for public search but is monitored through its dedicated browser.
+UNAVAILABLE = tuple(source for source in RESTRICTED if source != "jobteaser")
 
 
 def parse_wttj(payload):
