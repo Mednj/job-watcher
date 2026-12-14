@@ -92,6 +92,9 @@ def test_remote_mcp_end_to_end(tmp_path):
         assert health["structuredContent"]["overall"] == "down"  # no scanner in tests
         assert call(client, token, "list_searches")["structuredContent"]["searches"][0][
             "name"] == "DevOps"
+        # Tool calls are counted for the MCP page (search_jobs, app_health, list_searches).
+        calls = store.db.execute("SELECT sum(calls) FROM mcp_usage WHERE user_id=1").fetchone()[0]
+        assert calls >= 3
 
 
 def test_existing_routes_keep_priority_and_wrong_password_is_refused(tmp_path):
