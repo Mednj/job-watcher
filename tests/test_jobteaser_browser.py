@@ -286,3 +286,67 @@ async def test_later_page_challenge_does_not_return_partial_success():
     )
     with pytest.raises(SourceError, match="security challenge"):
         await collect_pages(page, "https://www.jobteaser.com/fr/job-offers?q=cloud", page_delay=0)
+
+
+@pytest.mark.parametrize(
+    "html",
+    [
+        "<title>Un instant…</title>",
+        "<title>Vérification de sécurité</title>",
+        '<html><script src="https://geo.captcha-delivery.com/c.js"></script></html>',
+    ],
+)
+def test_french_and_datadome_challenges_are_reported(html):
+    from app.jobteaser_browser import raise_if_challenge
+
+    with pytest.raises(SourceError, match="security challenge"):
+        raise_if_challenge(html)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stage", ["connect", "timeout"])
+async def test_browser_failures_say_what_broke(monkeypatch, stage):
+    from types import SimpleNamespace
+    from unittest.mock import AsyncMock
+
+    from playwright.async_api import Error, TimeoutError
+
+    from app.jobteaser_browser import fetch_browser
+    from app.models import SearchInput
+
+    monkeypatch.setenv("JOBTEASER_CDP_ENDPOINT", "http://127.0.0.1:9223")
+    page = SimpleNamespace(
+        url="https://www.jobteaser.com/fr/job-offers?q=cloud",
+        content=AsyncMock(return_value="<title>JobTeaser</title>"),
+        title=AsyncMock(return_value="Offres d'emploi | JobTeaser"),
+    )
+    browser = SimpleNamespace(contexts=[SimpleNamespace(pages=[page])], close=AsyncMock())
+    connect = AsyncMock(
+        side_effect=Error("connect ECONNREFUSED") if stage == "connect" else None,
+        return_value=browser,
+    )
+
+    class Manager:
+        async def __aenter__(self):
+            return SimpleNamespace(chromium=SimpleNamespace(connect_over_cdp=connect))
+
+        async def __aexit__(self, *args):
+            pass
+
+    monkeypatch.setattr("playwright.async_api.async_playwright", Manager)
+    monkeypatch.setattr(
+        "app.jobteaser_browser.collect_pages",
+        AsyncMock(side_effect=TimeoutError("Timeout 15000ms exceeded")),
+    )
+    search = SearchInput(name="Cloud", source="jobteaser", keywords="cloud")
+    with pytest.raises(SourceError) as caught:
+        await fetch_browser(search)
+    if stage == "connect":
+        assert "not reachable" in str(caught.value)
+    else:
+        message = str(caught.value)
+        assert "did not load search results in time" in message
+        assert "Offres d'emploi | JobTeaser" in message
+        assert "www.jobteaser.com/fr/job-offers" in message
+        assert "q=cloud" not in message
+        browser.close.assert_awaited_once()
