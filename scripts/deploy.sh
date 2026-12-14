@@ -4,6 +4,11 @@ repo_root="$(git rev-parse --show-toplevel)"
 export WATCHER_ENV_FILE="${WATCHER_ENV_FILE:-/etc/job-watcher.env}"
 [[ -r "$WATCHER_ENV_FILE" ]] || { echo "Missing deployment environment: $WATCHER_ENV_FILE" >&2; exit 2; }
 cd "$repo_root"
+# Production's public origin, used as the remote MCP OAuth issuer (/mcp). A value in
+# the deployment environment file or the shell takes precedence.
+if ! grep -qE '^(MCP_PUBLIC_URL|APP_PUBLIC_ORIGIN)=.+' "$WATCHER_ENV_FILE"; then
+  export MCP_PUBLIC_URL="${MCP_PUBLIC_URL:-https://job-watcher.yndevs.com}"
+fi
 compose=(docker compose --project-name job-watcher --env-file "$WATCHER_ENV_FILE" -f compose.yaml)
 # Record the current deployment before changing containers; never print resolved config.
 echo "Current server addresses: $(hostname -I)"
