@@ -43,6 +43,9 @@
           <button class="nav-item" data-page="delivery">
             <span>↗</span> Telegram delivery
           </button>
+          <button class="nav-item" data-page="mcp">
+            <span>✦</span> AI assistant (MCP)
+          </button>
           <button class="nav-item hidden" id="users-nav" data-page="users">
             <span>♙</span> Accounts
           </button>
@@ -64,6 +67,9 @@
             <span class="dot"></span> YOUR PERSONAL WATCHER
           </div>
           <p>Find it early.<br />Make your next move.</p>
+          <button class="text-button guide-link" type="button" data-action="guide">
+            Getting started guide
+          </button>
           <small>LinkedIn + HelloWork · v0.1</small>
         </div>
       </aside>
@@ -372,10 +378,14 @@
             <label
               >Company name<input
                 id="priority-name"
+                list="company-suggestions"
+                autocomplete="off"
+                placeholder="Start typing: Amazon, Worldline…"
                 maxlength="200"
                 required /></label
             ><button class="primary" type="submit">Add priority company</button>
           </form>
+          <datalist id="company-suggestions"></datalist>
           <div id="priority-companies"></div>
         </section>
         <section class="page" id="page-bans">
@@ -393,11 +403,109 @@
             <label
               >Company name<input
                 id="ban-name"
+                list="company-suggestions"
+                autocomplete="off"
                 maxlength="200"
                 required /></label
             ><button class="primary" type="submit">Ban recruiter</button>
           </form>
           <div id="banned-recruiters"></div>
+        </section>
+        <section class="page" id="page-mcp">
+          <div class="heading-row">
+            <div>
+              <p class="eyebrow">ASK CLAUDE ABOUT YOUR OFFERS</p>
+              <h1>AI assistant (MCP)<span>.</span></h1>
+              <p class="subtitle">
+                Connect Claude to your radar and ask in plain words: “What new
+                DevOps offers came in today?”, “Which source finds the most
+                internships?”, “Is everything healthy?”. Claude only reads your
+                own searches and offers.
+              </p>
+            </div>
+          </div>
+          <div class="delivery-layout">
+            <article class="panel">
+              <p class="eyebrow">CONNECT IN FOUR STEPS</p>
+              <h2>Add Job Watcher to Claude</h2>
+              <p class="muted hidden" id="mcp-disabled">
+                The MCP endpoint is not switched on for this server yet. Ask the
+                administrator to set <code>MCP_PUBLIC_URL</code>.
+              </p>
+              <label
+                >Connector URL
+                <span class="copy-row"
+                  ><input id="mcp-url" readonly value="" /><button
+                    class="secondary"
+                    type="button"
+                    id="mcp-copy"
+                  >
+                    Copy
+                  </button></span
+                ></label
+              >
+              <ol class="setup-steps">
+                <li>
+                  In Claude (web, desktop or mobile), open
+                  <b>Connectors</b> (under Customize or Settings) and choose
+                  <b>Add custom connector</b>.
+                </li>
+                <li>Name it <b>Job Watcher</b> and paste the URL above.</li>
+                <li>
+                  Select <b>Connect</b>, then sign in with your Job Watcher
+                  account and choose <b>Allow</b>.
+                </li>
+                <li>
+                  In a new chat, turn the connector on and ask: “Show me
+                  today’s offers”.
+                </li>
+              </ol>
+              <p class="info-note compact">
+                Claude never sees your password: it gets a revocable access
+                token. Remove the connector in Claude to disconnect.
+              </p>
+            </article>
+            <article class="panel">
+              <p class="eyebrow">YOUR CONNECTION</p>
+              <h2 id="mcp-me-title">Not used yet</h2>
+              <p class="muted" id="mcp-me-detail">
+                Once Claude reads your radar, its usage shows here.
+              </p>
+              <p class="eyebrow">TRY ASKING</p>
+              <ul class="mcp-prompts">
+                <li>“List this week’s Java internships from LinkedIn.”</li>
+                <li>“Which saved search found the most offers this month?”</li>
+                <li>“Give me the details of the second offer.”</li>
+                <li>“Is Job Watcher healthy right now?”</li>
+              </ul>
+            </article>
+          </div>
+          <div id="mcp-admin" class="hidden">
+            <h2 class="section-title">Who uses the MCP server</h2>
+            <div class="kpis" id="mcp-kpis" role="group" aria-label="MCP usage totals"></div>
+            <div class="activity-bars mcp-bars" id="mcp-bars" role="img" aria-label="MCP requests per day over the last 14 days"></div>
+            <div class="table-wrap">
+              <table class="performance activity-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Account</th>
+                    <th scope="col">Last used</th>
+                    <th scope="col">First used</th>
+                    <th scope="col">Requests today</th>
+                    <th scope="col">Requests (7 d)</th>
+                    <th scope="col">Requests (30 d)</th>
+                    <th scope="col">Active days (30 d)</th>
+                    <th scope="col">Mostly asks for</th>
+                  </tr>
+                </thead>
+                <tbody id="mcp-rows"></tbody>
+              </table>
+            </div>
+            <p class="footnote">
+              One question to Claude usually makes one to three requests.
+              Counting started when this page was added.
+            </p>
+          </div>
         </section>
         <section class="page" id="page-delivery">
           <div class="heading-row">
@@ -784,6 +892,99 @@
         <button class="primary" data-close="setup-dialog">Got it</button>
       </div>
     </dialog>
+    <dialog id="guide-dialog" aria-labelledby="guide-title">
+      <div class="dialog-heading">
+        <div>
+          <p class="eyebrow" id="guide-step-label">GETTING STARTED</p>
+          <h2 id="guide-title">Welcome to Job Watcher</h2>
+        </div>
+        <button class="close" type="button" data-guide="skip" aria-label="Close the guide">×</button>
+      </div>
+      <ol class="guide-dots" aria-hidden="true">
+        <li></li><li></li><li></li><li></li><li></li>
+      </ol>
+      <section class="guide-step" data-step="0">
+        <p>
+          Job Watcher checks job boards and company career sites every minute
+          and sends new offers to your phone, so you can apply first.
+        </p>
+        <p>This short guide takes about three minutes:</p>
+        <ol class="guide-plan">
+          <li><b>Telegram alerts</b>: create your own bot and connect it.</li>
+          <li><b>Your first search</b>: a keyword, a place and a contract.</li>
+          <li><b>Claude (optional)</b>: ask questions about your offers.</li>
+        </ol>
+        <p class="muted">You can skip any step and reopen this guide from the sidebar.</p>
+      </section>
+      <section class="guide-step" data-step="1" hidden>
+        <p id="guide-telegram-done" class="info-note compact hidden">
+          ✓ Telegram is connected for this account. You can go to the next step.
+        </p>
+        <ol class="setup-steps guide-telegram">
+          <li>
+            In Telegram, open
+            <a href="https://t.me/BotFather" target="_blank" rel="noopener noreferrer">@BotFather</a>,
+            send <code>/newbot</code>, then choose a name and a username that
+            ends in <code>bot</code>.
+          </li>
+          <li>
+            BotFather replies with a token that looks like
+            <code>123456789:AAH…</code>. Paste it here:
+            <input id="guide-token" type="password" autocomplete="off" placeholder="Bot token" aria-label="Bot token" />
+          </li>
+          <li>
+            Open your new bot<span id="guide-bot-link"></span> and press
+            <b>Start</b>. Then come back and select
+            <button class="secondary" type="button" id="guide-detect">Find my chat</button>
+            <span class="muted guide-chat" id="guide-chat-status"></span>
+            <input id="guide-chat-id" autocomplete="off" placeholder="Chat ID (filled for you)" aria-label="Telegram chat ID" />
+          </li>
+          <li>
+            <button class="primary" type="button" id="guide-telegram-save">Save and send a test message</button>
+            <span class="muted" id="guide-telegram-result" role="status"></span>
+          </li>
+        </ol>
+      </section>
+      <section class="guide-step" data-step="2" hidden>
+        <p id="guide-search-done" class="info-note compact hidden">
+          ✓ You already have a saved search. Add more any time from Saved searches.
+        </p>
+        <p>A search tells the radar what to look for. A few tips:</p>
+        <ul class="guide-tips">
+          <li><b>Keyword</b>: a job family such as <code>DevOps</code>, <code>data</code> or <code>Java</code>. Common equivalents (SRE, Spring…) are matched for you.</li>
+          <li><b>Place</b>: a city or <code>France</code>. <b>Contract</b>: internship, alternance, CDI…</li>
+          <li><b>Websites</b>: keep all the job boards on, and add company career sites you care about.</li>
+        </ul>
+        <button class="primary" type="button" id="guide-new-search">Create my first search</button>
+      </section>
+      <section class="guide-step" data-step="3" hidden>
+        <p>
+          <b>Optional.</b> Connect Claude to Job Watcher and ask questions such
+          as “What new DevOps offers came in today?” or “Which board finds the
+          most internships?”.
+        </p>
+        <ol class="setup-steps">
+          <li>In Claude, open <b>Connectors</b> (under Customize or Settings) and choose <b>Add custom connector</b>.</li>
+          <li>Paste <code id="guide-mcp-url">…/mcp</code> and select <b>Connect</b>.</li>
+          <li>Sign in with your Job Watcher account and choose <b>Allow</b>.</li>
+        </ol>
+        <button class="secondary" type="button" id="guide-open-mcp">Open the AI assistant page</button>
+      </section>
+      <section class="guide-step" data-step="4" hidden>
+        <p>You’re set. Here is where you stand:</p>
+        <ul class="guide-summary" id="guide-summary"></ul>
+        <p class="muted">
+          Star employers in <b>Priority companies</b> to have their offers pinned,
+          and block recruiters you never want to see.
+        </p>
+      </section>
+      <div class="dialog-actions guide-actions">
+        <button class="text-button" type="button" data-guide="skip" id="guide-skip">Skip guide</button>
+        <span class="guide-spacer"></span>
+        <button class="secondary" type="button" data-guide="back" id="guide-back">Back</button>
+        <button class="primary" type="button" data-guide="next" id="guide-next">Let’s start</button>
+      </div>
+    </dialog>
     <dialog id="auth-dialog">
       <form id="auth-form">
         <p class="eyebrow">YOUR PRIVATE RADAR</p>
@@ -793,7 +994,7 @@
           settings.
         </p>
         <label
-          >Username<input id="login-username" autocomplete="username" required
+          >Email or username<input id="login-username" autocomplete="username" required
         /></label>
         <label
           >Password<input
@@ -802,35 +1003,46 @@
             autocomplete="current-password"
             required
         /></label>
-        <p class="muted compact">
-          Initial remote administrator: username <b>admin</b>, password is the
-          original <code>APP_ACCESS_TOKEN</code> used when this database was
-          first started. Local development without that setting uses
-          <code>admin@</code>. Change it after signing in.
-        </p>
         <p class="search-error" id="auth-error" role="alert"></p>
         <div class="dialog-actions">
           <button class="primary" type="submit">Sign in</button>
-          <button class="text-button" type="button" id="show-register">
-            Create an account
-          </button>
         </div>
+        <p class="auth-switch">
+          New here?
+          <button class="text-button" type="button" id="show-register">
+            Create a free account
+          </button>
+        </p>
       </form>
       <form id="register-form" class="hidden">
         <p class="eyebrow">A RADAR THAT’S YOURS</p>
         <h2>Create your account</h2>
+        <ul class="signup-benefits">
+          <li>Job boards and company career sites checked every minute.</li>
+          <li>New offers on your phone through your own Telegram bot.</li>
+          <li>Private searches, priority companies and blocked recruiters.</li>
+        </ul>
         <label
-          >Username<input
-            id="register-username"
-            minlength="3"
-            maxlength="40"
-            pattern="[A-Za-z0-9_.-]+"
-            autocomplete="username"
+          >Email<input
+            id="register-email"
+            type="email"
+            maxlength="254"
+            autocomplete="email"
             required
         /></label>
         <label
           >Password<input
             id="register-password"
+            placeholder="At least 10 characters"
+            type="password"
+            minlength="10"
+            maxlength="256"
+            autocomplete="new-password"
+            required
+        /></label>
+        <label
+          >Confirm password<input
+            id="register-confirm"
             type="password"
             minlength="10"
             maxlength="256"
@@ -839,11 +1051,12 @@
         /></label>
         <p class="search-error" id="register-error" role="alert"></p>
         <div class="dialog-actions">
-          <button class="primary" type="submit">Create account</button
-          ><button class="text-button" type="button" id="show-login">
-            Back to sign in
-          </button>
+          <button class="primary" type="submit">Create account</button>
         </div>
+        <p class="auth-switch">
+          Already have an account?
+          <button class="text-button" type="button" id="show-login">Sign in</button>
+        </p>
       </form>
     </dialog>
     <dialog id="password-dialog">

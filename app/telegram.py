@@ -1,4 +1,5 @@
 import html
+import re
 import time
 
 import httpx
@@ -174,3 +175,39 @@ class Telegram:
         if offset is not None:
             payload["offset"] = offset
         return await self.call("getUpdates", payload) or []
+
+
+TOKEN_PATTERN = re.compile(r"^\d{5,16}:[A-Za-z0-9_-]{20,80}$")
+
+
+async def detect_chats(token, client):
+    """Find the chats that recently wrote to a bot, so a new user needn't look up an id.
+
+    Read-only: getUpdates without an offset confirms nothing, and nothing is sent.
+    Raises DeliveryError with a user-facing reason when the token does not work.
+    """
+    token = (token or "").strip()
+    if not TOKEN_PATTERN.match(token):
+        raise DeliveryError("That doesn't look like a bot token. Copy it again from @BotFather.")
+    base = f"https://api.telegram.org/bot{token}"
+    try:
+        me = (await client.post(f"{base}/getMe")).json()
+        if not isinstance(me, dict) or not me.get("ok"):
+            raise DeliveryError("Telegram doesn't recognise this bot token.")
+        updates = (await client.post(
+            f"{base}/getUpdates", json={"timeout": 0, "allowed_updates": ["message"]}
+        )).json()
+    except (httpx.HTTPError, ValueError):
+        # Never expose request URLs: the Telegram token is part of the URL.
+        raise DeliveryError("Telegram could not be reached. Try again in a minute.") from None
+    chats = {}
+    for update in (updates.get("result") if isinstance(updates, dict) else None) or []:
+        chat = (update.get("message") or update.get("edited_message") or {}).get("chat") or {}
+        if "id" not in chat:
+            continue
+        name = chat.get("title") or " ".join(
+            part for part in (chat.get("first_name"), chat.get("last_name")) if part
+        ) or chat.get("username") or ""
+        chats[str(chat["id"])] = {"id": str(chat["id"]), "name": name, "type": chat.get("type")}
+    bot = me.get("result") or {}
+    return {"bot": bot.get("username", ""), "chats": list(chats.values())[-5:]}
