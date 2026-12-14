@@ -1539,7 +1539,11 @@ table.performance { width: 100%; border-collapse: collapse; font-size: 12px; }
 }
 .star-company.active { color: #f2d27a; }
 :root[data-theme="light"] .star-company.active { color: #b98900; }
-#priority-form { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 18px; flex-wrap: wrap; }
+#priority-form,
+#ban-form { display: flex; gap: 10px; align-items: flex-end; margin-bottom: 18px; flex-wrap: wrap; }
+#ban-form label { flex: 1 1 260px; margin: 0; }
+#banned-recruiters { display: grid; gap: 10px; }
+#banned-recruiters .job { margin: 0; align-items: center; }
 /* Guided first run (replaces the Telegram banner until setup is complete). */
 .setup-progress {
   list-style: none;
@@ -1609,3 +1613,10 @@ table.performance { width: 100%; border-collapse: collapse; font-size: 12px; }
 .activity-list small { color: var(--muted); font-variant-numeric: tabular-nums; margin-right: 6px; }
 .activity-list.timeline { max-height: 520px; overflow-y: auto; }
 @media (max-width: 800px) { .activity-columns { grid-template-columns: 1fr; } }
+
+/* Saved searches: per-search website list, collapsed by default. */
+.search-sources { margin: 0 0 4px; border-top: 1px solid var(--line); padding-top: 12px; }
+.search-sources > summary { cursor: pointer; font-size: 12px; font-weight: 600; list-style-position: inside; }
+.search-sources > summary .muted { font-weight: 400; margin-left: 6px; }
+.search-sources[open] > summary { margin-bottom: 12px; }
+.search-sources-alert { color: var(--orange); font-weight: 500; margin-left: 10px; font-size: 11px; }

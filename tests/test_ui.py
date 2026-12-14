@@ -658,6 +658,9 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
     page.get_by_role("button", name="Saved searches").click()
     card = page.locator("#searches .search-card")
     assert card.locator(".badge").first.inner_text() == "Watching"
+    # Only placeholder sources here, so the website list stays folded until asked for.
+    assert card.locator("details.search-sources").get_attribute("open") is None
+    card.locator("details.search-sources summary").click()
     assert "Not available" in card.inner_text()
     assert "requires access approval" not in card.inner_text()
     page.set_viewport_size({"width": 390, "height": 844})
@@ -895,3 +898,36 @@ def test_employer_select_all_checks_every_company_and_respects_the_filter(page):
     select_all.check()
     expect(page.locator("#employer-selected-count")).to_have_text("1 selected")
     expect(page.locator("#search-schneider")).to_be_checked()
+
+
+def test_search_websites_are_collapsed_and_ban_form_is_spaced(page):
+    from playwright.sync_api import expect
+
+    page.get_by_role("button", name="＋ New search", exact=True).first.click()
+    page.locator("#search-name").fill("Collapsed sites")
+    page.locator("#search-keywords").fill("cloud")
+    page.locator("#search-enabled").uncheck()
+    page.locator("#save-search").click()
+    expect(page.locator("#search-dialog")).not_to_be_visible()
+    page.locator('[data-page="searches"]').click()
+    card = page.locator(".search-card").filter(has_text="Collapsed sites")
+    sites = card.locator("details.search-sources")
+    expect(sites).not_to_have_attribute("open", "")
+    expect(card.locator(".search-health").first).to_be_hidden()
+    sites.locator("summary").click()
+    expect(card.locator(".search-health").first).to_be_visible()
+    # Stays open when the dashboard re-renders on its refresh cycle.
+    page.evaluate("renderSearches()")
+    card = page.locator(".search-card").filter(has_text="Collapsed sites")
+    expect(card.locator("details.search-sources")).to_have_attribute("open", "")
+
+    page.locator('[data-page="bans"]').click()
+    page.locator("#ban-name").fill("Acme")
+    page.get_by_role("button", name="Ban recruiter", exact=True).click()
+    page.locator("#banned-recruiters").get_by_text("Acme", exact=True).wait_for()
+    field = page.locator("#ban-name").bounding_box()
+    button = page.locator("#ban-form button").bounding_box()
+    first = page.locator("#banned-recruiters .job").first.bounding_box()
+    # Button sits beside the field and the list starts below the form with a gap.
+    assert button["x"] >= field["x"] + field["width"]
+    assert first["y"] >= button["y"] + button["height"] + 8
