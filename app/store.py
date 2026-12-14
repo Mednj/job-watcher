@@ -6,6 +6,7 @@ import statistics
 import time
 from pathlib import Path
 
+from app import activity
 from app.auth import hash_password, session_hash, verify_password
 from app.dedupe import fingerprint, payload_fingerprint
 from app.matching import suggestions
@@ -172,6 +173,7 @@ class Store:
                 data TEXT NOT NULL DEFAULT '{}'
             );
         """)
+        activity.ensure_schema(self.db)
         if "failing_since" not in {
             row[1] for row in self.db.execute("PRAGMA table_info(search_sources)")
         }:
