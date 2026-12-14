@@ -64,7 +64,7 @@ print(f'Verified backup: {path.name}; SHA-256 {digest}; rollback image tag {stam
 PY
 fi
 "${compose[@]}" up -d --build --force-recreate
-for attempt in $(seq 1 60); do
+for attempt in $(seq 1 150); do
   ready=true
   for service in watcher jobteaser-browser; do
     container=$("${compose[@]}" ps -q "$service")
@@ -80,7 +80,7 @@ for attempt in $(seq 1 60); do
     echo "Deployed $(git rev-parse --short HEAD): both services healthy"
     exit 0
   fi
-  sleep 5
+  sleep 2
 done
 echo "Deployment health check timed out" >&2
 "${compose[@]}" ps >&2

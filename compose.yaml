@@ -32,7 +32,7 @@ services:
       - jobteaser-profile:/profile
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9223/json/version"]
-      interval: 15s
+      interval: 5s
       timeout: 5s
       start_period: 30s
 volumes:
