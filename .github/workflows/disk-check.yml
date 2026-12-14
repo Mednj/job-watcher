@@ -1,0 +1,28 @@
+name: Disk check (read-only, one-off)
+on:
+  push:
+    branches: [ops/disk-check]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: [self-hosted, Linux, X64, job-watcher]
+    timeout-minutes: 10
+    steps:
+      - name: Disk usage (read-only)
+        run: |
+          set +e
+          echo "== Filesystems"; df -h -x tmpfs -x devtmpfs -x overlay
+          echo "== Inodes"; df -i / /var/lib/docker /opt 2>/dev/null
+          echo "== Docker summary"; docker system df
+          echo "== Images (largest first)"
+          docker image ls --format '{{.Size}}\t{{.Repository}}:{{.Tag}}\t{{.CreatedSince}}' | sort -h -r | head -40
+          echo "== Pre-prod leftovers"; docker image ls 'job-watcher-preprod-*' --format '{{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}'
+          echo "== Rollback images"; docker image ls 'job-watcher-rollback' --format '{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}'
+          echo "== Containers"; docker ps -a --size --format '{{.Names}}\t{{.Status}}\t{{.Size}}'
+          echo "== Build cache"; docker buildx du 2>/dev/null | tail -5
+          echo "== Volumes"; docker system df -v 2>/dev/null | sed -n '/VOLUME NAME/,/^$/p'
+          echo "== Runner folders"; du -sh /opt/job-watcher-runner/_work /opt/job-watcher-runner/_diag 2>/dev/null
+          echo "== Largest under runner work"; du -sh /opt/job-watcher-runner/_work/* 2>/dev/null | sort -h -r | head
+          echo "== App data"; du -sh /var/lib/job-watcher/data /var/lib/job-watcher/data/backups 2>/dev/null
+          exit 0
