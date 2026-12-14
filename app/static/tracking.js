@@ -56,8 +56,8 @@ async function refreshTracking() {
   });
   if ($("tracking-filter").value)
     params.set("status", $("tracking-filter").value);
-  if ($("tracking-query").value.trim())
-    params.set("q", $("tracking-query").value.trim());
+  const query = searchText("tracking-query");
+  if (query) params.set("q", query);
   try {
     const data = await api(`applications?${params}`);
     if (generation !== trackingState.generation) return;

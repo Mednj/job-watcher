@@ -165,6 +165,8 @@
               ><input
                 type="search"
                 id="job-query"
+                name="jw-job-filter"
+                autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
                 placeholder="Search title, company…"
               /><label class="sr-only" for="source-filter"
                 >Filter by platform</label
@@ -335,6 +337,8 @@
               >
               <input
                 id="tracking-query"
+                name="jw-tracking-filter"
+                autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
                 type="search"
                 maxlength="200"
                 placeholder="Search role or company…"
@@ -753,7 +757,7 @@
               <summary>Company career sites <span id="employer-selected-count">0 selected</span></summary>
               <p class="field-help">Choose individual employers. France and your search criteria still apply. Some sites may restrict access.</p>
               <label class="sr-only" for="employer-query">Find a company</label>
-              <input type="search" id="employer-query" placeholder="Find a company…" />
+              <input type="search" id="employer-query" name="jw-employer-filter" autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other" placeholder="Find a company…" />
               <label class="checkbox-row employer-select-all"
                 ><input type="checkbox" id="employer-select-all" />Select all</label
               >
@@ -920,6 +924,9 @@
         <p id="guide-telegram-done" class="info-note compact hidden">
           ✓ Telegram is connected for this account. You can go to the next step.
         </p>
+        <!-- Own form: a password-type field outside any form makes browsers treat
+             every formless box on the page (the offer searches) as a login. -->
+        <form id="guide-telegram-form" autocomplete="off">
         <ol class="setup-steps guide-telegram">
           <li>
             In Telegram, open
@@ -930,7 +937,7 @@
           <li>
             BotFather replies with a token that looks like
             <code>123456789:AAH…</code>. Paste it here:
-            <input id="guide-token" type="password" autocomplete="off" placeholder="Bot token" aria-label="Bot token" />
+            <input id="guide-token" type="password" autocomplete="new-password" data-1p-ignore data-lpignore="true" data-bwignore placeholder="Bot token" aria-label="Bot token" />
           </li>
           <li>
             Open your new bot<span id="guide-bot-link"></span> and press
@@ -944,6 +951,7 @@
             <span class="muted" id="guide-telegram-result" role="status"></span>
           </li>
         </ol>
+        </form>
       </section>
       <section class="guide-step" data-step="2" hidden>
         <p id="guide-search-done" class="info-note compact hidden">
