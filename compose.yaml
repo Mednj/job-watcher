@@ -14,6 +14,9 @@ services:
       # Public origin for the remote MCP endpoint and its OAuth issuer; empty keeps the
       # app's APP_PUBLIC_ORIGIN (and with neither, /mcp is disabled).
       MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
+      # Claude incident diagnosis (docs/ONCALL.md). Taken from the deploy step's
+      # environment (GitHub secret ANTHROPIC_API_KEY) or the --env-file; empty = off.
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
     volumes:
       - ${JOB_WATCHER_DATA_DIR:-./data}:/app/data
   jobteaser-browser:

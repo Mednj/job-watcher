@@ -391,6 +391,25 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             "last_id": max((event["id"] for event in events), default=after),
         }
 
+    @app.get("/api/admin/oncall")
+    async def oncall_status(request: Request):
+        """Paging setup for the administrator: ntfy topic, open pages, diagnosis."""
+        if request.state.user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        return request.app.state.monitor.oncall.status()
+
+    @app.post("/api/admin/oncall/test")
+    async def oncall_test(request: Request):
+        """Send one test page to the administrator's ntfy topic."""
+        if request.state.user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        oncall = request.app.state.monitor.oncall
+        if not oncall.settings.paging:
+            raise HTTPException(409, "Paging is switched off (PAGING=off)")
+        if not await oncall.test_page():
+            raise HTTPException(502, "ntfy did not accept the test page")
+        return {"ok": True, "detail": "Test page sent"}
+
     @app.get("/api/admin/source-checks")
     async def source_checks(request: Request, hours: int = Query(default=24, ge=1, le=24 * 7)):
         """Per-source check history: success rate, 429s, blocked time, gaps between scans."""

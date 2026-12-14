@@ -4,6 +4,10 @@ from dataclasses import dataclass
 from dotenv import load_dotenv
 
 
+def switch(name, default="on"):
+    return os.getenv(name, default).strip().lower() not in ("0", "off", "false", "no")
+
+
 @dataclass(frozen=True)
 class Settings:
     database: str = "data/jobs.sqlite3"
@@ -27,6 +31,22 @@ class Settings:
     # Remote MCP endpoint (/mcp) for AI agents such as Claude, with OAuth sign-in by
     # Job Watcher account. Enabled when a public HTTPS origin is known.
     mcp_public_url: str = ""
+    # On-call paging to the administrator's phone through ntfy (free push app), never to
+    # users' Telegram chats. See docs/ONCALL.md.
+    paging: bool = True
+    ntfy_url: str = "https://ntfy.sh"
+    ntfy_topic: str = ""
+    page_after_seconds: float = 600
+    page_repeat_seconds: float = 300
+    self_heal: bool = True
+    # Optional dead man's switch: pinged every minute while healthy, so an outside
+    # monitor can page when the whole server or app is down.
+    heartbeat_url: str = ""
+    # One Claude API call per incident. The API key is read from ANTHROPIC_API_KEY by
+    # the SDK only, never stored in settings.
+    diagnosis: bool = True
+    diagnosis_model: str = "claude-haiku-5-5"
+    diagnosis_daily_cap: int = 20
 
     @property
     def telegram_configured(self) -> bool:
@@ -61,4 +81,14 @@ class Settings:
                 os.getenv("MCP_PUBLIC_URL", "").strip()
                 or os.getenv("APP_PUBLIC_ORIGIN", "").strip()
             ).rstrip("/"),
+            paging=switch("PAGING"),
+            ntfy_url=(os.getenv("NTFY_URL", "").strip() or "https://ntfy.sh").rstrip("/"),
+            ntfy_topic=os.getenv("NTFY_TOPIC", "").strip(),
+            page_after_seconds=max(60, float(os.getenv("PAGE_AFTER_MINUTES", "10")) * 60),
+            page_repeat_seconds=max(60, float(os.getenv("PAGE_REPEAT_MINUTES", "5")) * 60),
+            self_heal=switch("SELF_HEAL"),
+            heartbeat_url=os.getenv("HEARTBEAT_URL", "").strip(),
+            diagnosis=switch("CLAUDE_DIAGNOSIS"),
+            diagnosis_model=os.getenv("DIAGNOSIS_MODEL", "").strip() or "claude-haiku-5-5",
+            diagnosis_daily_cap=max(0, int(os.getenv("DIAGNOSIS_DAILY_CAP", "20"))),
         )

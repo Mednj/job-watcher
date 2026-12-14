@@ -937,3 +937,9 @@ pre {
 .check-hour.ok { background: #2fa36b; }
 .check-hour.partial { background: #e0a030; }
 .check-hour.down { background: #d9534f; }
+/* Phone paging card (Monitoring page) */
+.oncall-card { margin: 20px 0 8px; padding: 16px 18px; border: 1px solid var(--line, rgba(127,127,127,.25)); border-radius: 14px; }
+.oncall-card h2 { margin: 0 0 4px; font-size: 18px; }
+.oncall-facts { margin: 8px 0 0; padding-left: 18px; line-height: 1.7; }
+.oncall-facts code { user-select: all; word-break: break-all; }
+.event-detail { white-space: pre-line; }

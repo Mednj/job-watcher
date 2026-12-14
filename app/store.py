@@ -640,6 +640,17 @@ class Store:
                 (search_id, user_id),
             )
 
+    def retry_source_soon(self, source, delay=60):
+        """After a self-healing action, retry failing searches of a source within
+        `delay` seconds instead of waiting out their backoff. Pacing and cooldowns
+        (HTTP 429) are unchanged."""
+        with self.db:
+            self.db.execute(
+                "UPDATE search_sources SET next_check=MIN(next_check,?) "
+                "WHERE source=? AND failures>0",
+                (time.time() + delay, source),
+            )
+
     def source_ready_at(self, source):
         row = self.db.execute(
             "SELECT next_request FROM source_state WHERE source=?", (source,)

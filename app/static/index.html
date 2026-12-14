@@ -600,6 +600,20 @@
             <button class="secondary" id="monitoring-refresh">Refresh</button>
           </div>
           <div id="monitoring-incidents"></div>
+          <section class="oncall-card" id="oncall-card" aria-labelledby="oncall-title">
+            <div class="heading-row">
+              <div>
+                <h2 id="oncall-title">Phone paging</h2>
+                <p class="muted">
+                  Your phone rings through the free ntfy app when the scanner
+                  stops or LinkedIn, JobTeaser or HelloWork go 10 minutes without
+                  a successful scan, then every 5 minutes until it recovers.
+                </p>
+              </div>
+              <button class="secondary" id="oncall-test" type="button">Send test page</button>
+            </div>
+            <div id="oncall-status" class="muted">Loading…</div>
+          </section>
           <div class="heading-row checks-heading">
             <div>
               <h2>Check history</h2>

@@ -367,3 +367,35 @@ async def fetch_browser(search):
             )
         )
     ]
+
+
+async def restart_browser():
+    """Self-healing: close the dedicated Chromium so Docker restarts its container.
+
+    Used only when JobTeaser pages keep timing out or failing (a stuck browser), never
+    for a security challenge, which the owner solves by hand. The profile is kept in
+    its volume, so the session survives. Returns a short description of what happened.
+    """
+    endpoint = os.getenv("JOBTEASER_CDP_ENDPOINT", "").strip()
+    if not endpoint:
+        return "JobTeaser browser restart skipped: no browser configured"
+    validate_endpoint(endpoint)
+    try:
+        from playwright.async_api import async_playwright
+    except ImportError:
+        return "JobTeaser browser restart skipped: Playwright is not installed"
+    async with LOCK:
+        try:
+            async with async_playwright() as playwright:
+                browser = await playwright.chromium.connect_over_cdp(
+                    endpoint, timeout=10000, no_defaults=True
+                )
+                session = await browser.new_browser_cdp_session()
+                try:
+                    await session.send("Browser.close")
+                except Exception:  # noqa: BLE001
+                    pass  # The connection drops as the browser exits.
+        except Exception as error:  # noqa: BLE001
+            logger.warning("JobTeaser browser restart failed: %s", str(error)[:200])
+            return "JobTeaser browser restart failed: the browser did not answer"
+    return "restarted the JobTeaser browser (Docker starts it again within a minute)"
