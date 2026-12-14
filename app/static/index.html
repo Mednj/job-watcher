@@ -49,6 +49,9 @@
           <button class="nav-item hidden" id="monitoring-nav" data-page="monitoring">
             <span>⚑</span> Monitoring
           </button>
+          <button class="nav-item hidden" id="activity-nav" data-page="activity">
+            <span>◔</span> User activity
+          </button>
           <button class="nav-item" data-page="priority">
             <span>★</span> Priority companies <b id="priority-count">0</b>
           </button>
@@ -486,6 +489,45 @@
           </div>
           <div id="monitoring-incidents"></div>
           <div id="monitoring-events" class="jobs"></div>
+        </section>
+        <section class="page" id="page-activity">
+          <div class="heading-row">
+            <div>
+              <p class="eyebrow">ADMINISTRATORS ONLY</p>
+              <h1>User activity<span>.</span></h1>
+              <p class="subtitle">
+                Who uses the radar and how: sign-ins, what they search for,
+                which offers they open and apply to. Select an account for its
+                timeline.
+              </p>
+            </div>
+            <button class="secondary" id="activity-refresh">Refresh</button>
+          </div>
+          <div class="kpis" id="activity-kpis" role="group" aria-label="Usage totals"></div>
+          <div class="table-wrap">
+            <table class="performance activity-table">
+              <thead>
+                <tr>
+                  <th scope="col">Account</th>
+                  <th scope="col">Last seen</th>
+                  <th scope="col">Sign-ins (30 d)</th>
+                  <th scope="col">Active days (30 d)</th>
+                  <th scope="col">Searches</th>
+                  <th scope="col">Alerts (30 d)</th>
+                  <th scope="col">Opened</th>
+                  <th scope="col">Applied</th>
+                  <th scope="col">Alert → open</th>
+                </tr>
+              </thead>
+              <tbody id="activity-rows"></tbody>
+            </table>
+          </div>
+          <p class="footnote">
+            Opened, applied and alert counts include history. Sign-ins, active
+            days and the timeline start from when this page was added. Active
+            time counts minutes with at least one request.
+          </p>
+          <div id="activity-detail"></div>
         </section>
         <section class="page" id="page-users">
           <div class="heading-row">
