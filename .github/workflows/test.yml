@@ -137,7 +137,10 @@ jobs:
     needs: [checks, preprod]
     # AUTO_PROMOTE=false (repository variable) or "[no-prod]" in the merged PR title
     # stops a release at dev.
+    # always(): the test jobs are skipped when this commit already passed, and a
+    # skipped job upstream would otherwise skip this one too.
     if: >-
+      always() && needs.checks.result == 'success' && needs.preprod.result == 'success' &&
       github.event_name == 'push' && github.ref == 'refs/heads/dev' &&
       vars.AUTO_PROMOTE != 'false' && !contains(github.event.head_commit.message, '[no-prod]')
     runs-on: ubuntu-24.04
@@ -171,7 +174,9 @@ jobs:
   deploy:
     name: Deploy to home server
     needs: checks
+    # always(): see promote; only a successful "Tests and Docker builds" deploys.
     if: >-
+      always() && needs.checks.result == 'success' &&
       github.event_name != 'pull_request' && github.ref == 'refs/heads/main' &&
       vars.DEPLOYMENT_ENABLED == 'true'
     runs-on: [self-hosted, Linux, X64, job-watcher]
