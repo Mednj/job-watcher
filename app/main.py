@@ -287,8 +287,8 @@ def create_app(settings: Settings | None = None, run_monitor=True):
 
     @app.post("/api/auth/login")
     async def login(credentials: LoginInput, request: Request):
-        if not check_auth_rate_limit(request, "login", 10, 900):
-            raise HTTPException(429, "Too many sign-in attempts. Try again in 15 minutes.")
+        # Sign-in rate limiting is off for now at Mohamed's request (2026-12-14).
+        # To restore it: check_auth_rate_limit(request, "login", 10, 900) -> 429.
         user = request.app.state.store.authenticate(credentials.username, credentials.password)
         if not user:
             raise HTTPException(401, "Username or password is incorrect")
