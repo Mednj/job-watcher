@@ -872,3 +872,26 @@ def test_french_switch_translates_interface_but_not_offers_and_layout_fits_phone
     page.get_by_role("button", name="English").click()
     page.get_by_role("button", name="Opportunity radar").wait_for()
     assert page.locator("#job-query").get_attribute("placeholder") == "Search title, company…"
+
+
+def test_employer_select_all_checks_every_company_and_respects_the_filter(page):
+    from playwright.sync_api import expect
+
+    page.get_by_role("button", name="＋ New search", exact=True).first.click()
+    page.locator("#employer-picker summary").click()
+    select_all = page.locator("#employer-select-all")
+    expect(select_all).not_to_be_checked()
+    select_all.check()
+    expect(page.locator("#employer-options input:checked")).to_have_count(28)
+    expect(page.locator("#employer-selected-count")).to_have_text("28 selected")
+    page.locator("#search-amazon").uncheck()
+    expect(select_all).not_to_be_checked()
+    expect(page.locator("#employer-selected-count")).to_have_text("27 selected")
+    select_all.check()
+    expect(page.locator("#employer-selected-count")).to_have_text("28 selected")
+    select_all.uncheck()
+    expect(page.locator("#employer-selected-count")).to_have_text("0 selected")
+    page.locator("#employer-query").fill("schneider")
+    select_all.check()
+    expect(page.locator("#employer-selected-count")).to_have_text("1 selected")
+    expect(page.locator("#search-schneider")).to_be_checked()
