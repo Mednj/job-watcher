@@ -42,6 +42,8 @@ from app.telegram import DeliveryError, Telegram
 
 STATIC = Path(__file__).parent / "static"
 logger = logging.getLogger(__name__)
+# httpx logs every request URL at INFO, and Telegram Bot API URLs contain the bot token.
+logging.getLogger("httpx").setLevel(logging.WARNING)
 
 
 def _normalize_origin(value: str) -> str | None:
