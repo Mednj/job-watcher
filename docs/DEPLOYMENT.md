@@ -42,3 +42,17 @@ Keep those parameters in external proxy cache keys. This prevents a successful
 deployment from loading stale JavaScript or CSS through the public CDN.
 
 This installation uses a dedicated `job-runner` account and `/opt/job-watcher-runner`, independently of the PS5 app. The dashboard binds to the server LAN address on port 8000 with per-account authentication. The address was verified as 192.168.1.31 on 2026-11-02; it is DHCP-managed, so confirm it with `hostname -I` before deploying and reserve it in DHCP. Confirm current Compose status and the external route at https://job-watcher.yndevs.com/ before deployment. If the address changes, update the external proxy origin. The deployment script prints current addresses and Compose status before changing containers. The viewer remains loopback-only on port 7900. Browser test system dependencies are installed during provisioning; main CI needs no sudo. A public HTTPS hostname still requires the existing reverse proxy/DNS configuration.
+
+## Remote MCP endpoint
+
+The app mounts the remote MCP server at `/mcp`, with OAuth endpoints
+(`/.well-known/oauth-*`, `/register`, `/authorize`, `/token`, `/revoke`) and the
+sign-in page `/mcp/sign-in`. Its issuer is `MCP_PUBLIC_URL`, else
+`APP_PUBLIC_ORIGIN`; `scripts/deploy.sh` defaults it to `https://job-watcher.yndevs.com`
+when the environment file sets neither. Hashed OAuth clients and tokens live in
+`mcp-auth.sqlite3` next to the database (not included in the deployment backup:
+losing it only means signing in to the connector again). `MCP_REMOTE=off` disables it.
+
+Claude connects from Anthropic's egress range `160.79.104.0/21`. If the CDN's bot
+protection challenges those requests, add a rule that skips it for that range on
+`/mcp`, `/.well-known/*`, `/register`, `/authorize`, `/token` and `/revoke`.
