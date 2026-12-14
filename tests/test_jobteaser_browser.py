@@ -343,6 +343,7 @@ async def test_browser_failures_say_what_broke(monkeypatch, stage):
         await fetch_browser(search)
     if stage == "connect":
         assert "not reachable" in str(caught.value)
+        assert caught.value.retry_after == 30
     else:
         message = str(caught.value)
         assert "did not load search results in time" in message
