@@ -67,14 +67,33 @@ for (const key of employerSources) {
   employerGroup.append(option);
 }
 $("source-filter").append(employerGroup);
+// "Select all" acts on the companies currently shown (all of them unless the search box filters the list).
+const shownEmployers = () => employerSources.filter((key) => !$(`search-${key}`).closest("label").hidden);
+function syncEmployerSelectAll() {
+  const shown = shownEmployers();
+  const checked = shown.filter((key) => $(`search-${key}`).checked).length;
+  const box = $("employer-select-all");
+  box.checked = shown.length > 0 && checked === shown.length;
+  box.indeterminate = checked > 0 && checked < shown.length;
+  box.disabled = shown.length === 0;
+}
 function updateEmployerCount() {
   const count = employerSources.filter((key) => $(`search-${key}`).checked).length;
   $("employer-selected-count").textContent = `${count} selected`;
+  syncEmployerSelectAll();
 }
 $("employer-query").addEventListener("input", () => {
   const query = $("employer-query").value.trim().toLocaleLowerCase();
   for (const key of employerSources)
     $(`search-${key}`).closest("label").hidden = !sourceNames[key].toLocaleLowerCase().includes(query);
+  syncEmployerSelectAll();
+});
+$("employer-select-all").addEventListener("change", () => {
+  const on = $("employer-select-all").checked;
+  for (const key of shownEmployers()) $(`search-${key}`).checked = on;
+  updateEmployerCount();
+  updateContractNote();
+  schedulePreview();
 });
 const safeJobUrl = (value) => {
   try {
