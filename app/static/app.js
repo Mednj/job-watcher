@@ -228,6 +228,7 @@ function renderStatus() {
   $("current-user").textContent = s.user?.username || "";
   $("users-nav").classList.toggle("hidden", s.user?.role !== "admin");
   $("monitoring-nav").classList.toggle("hidden", s.user?.role !== "admin");
+  $("activity-nav").classList.toggle("hidden", s.user?.role !== "admin");
   $("stat-jobs").textContent = summary.jobs;
   $("kpi-found").textContent = summary.found_24h ?? 0;
   $("kpi-last").textContent = summary.last_found_at ? age(summary.last_found_at) : "—";
@@ -529,6 +530,7 @@ document.addEventListener("click", async (event) => {
     page(button.dataset.page);
     if (button.dataset.page === "users") refreshUsers();
     if (button.dataset.page === "monitoring") refreshMonitoring();
+    if (button.dataset.page === "activity") refreshActivity();
     if (button.dataset.page === "delivery") loadTelegramSettings();
     if (button.dataset.page === "performance") loadPerformance();
   }
@@ -692,6 +694,119 @@ async function refreshMonitoring() {
   }
 }
 $("monitoring-refresh").addEventListener("click", refreshMonitoring);
+// Account usage for administrators: who signs in, what they search, what they open.
+const activityLabels = {
+  login: "Signed in",
+  register: "Created an account",
+  logout: "Signed out",
+  password_changed: "Changed password",
+  search_created: "Created a search",
+  search_updated: "Edited a search",
+  search_deleted: "Deleted a search",
+  search_checked: "Asked for a check now",
+  feed_query: "Searched the feed",
+  opened: "Opened an offer",
+  applied: "Marked as applied",
+  unapplied: "Unmarked applied",
+  tracking_added: "Added to tracking",
+  telegram_connected: "Connected Telegram",
+  telegram_removed: "Removed Telegram",
+  priority_added: "Starred a company",
+  recruiter_blocked: "Blocked a recruiter",
+};
+let activityUser = null;
+function activityText(event) {
+  const d = event.detail || {};
+  if (event.kind === "login" || event.kind === "register") return d.device || "";
+  if (event.kind === "feed_query")
+    return `“${d.query}”${d.results != null ? ` · ${d.results} results` : ""}`;
+  if (event.kind.startsWith("search_"))
+    return [d.name, d.keywords && `“${d.keywords}”`, d.location, d.contract !== "any" && d.contract,
+      (d.sources || []).map(sourceName).join(", ")]
+      .filter(Boolean)
+      .join(" · ");
+  if (d.title) return `${d.title} · ${d.company || ""}${d.source ? ` (${sourceName(d.source)})` : ""}`;
+  return d.company || "";
+}
+async function refreshActivity() {
+  try {
+    const data = await api("admin/activity");
+    const t = data.totals;
+    $("activity-kpis").innerHTML = [
+      [t.accounts, "Accounts"],
+      [t.active_today, "Active today"],
+      [t.active_7d, "Active in 7 days"],
+      [t.logins_7d, "Sign-ins in 7 days"],
+    ]
+      .map(([n, label]) => `<article class="kpi"><strong>${n}</strong><span>${label}</span></article>`)
+      .join("");
+    $("activity-rows").innerHTML = data.accounts
+      .map((a) => {
+        const seen = a.last_seen || a.last_login;
+        return `<tr class="activity-row${a.id === activityUser ? " selected" : ""}${a.active ? "" : " unavailable"}" data-activity-user="${a.id}" tabindex="0"><th scope="row"><span translate="no">${esc(a.username)}</span>${a.role === "admin" ? ' <small>admin</small>' : ""}${a.active ? "" : " <small>disabled</small>"}${a.telegram_configured ? "" : ' <small title="No Telegram bot configured">no Telegram</small>'}</th><td>${seen ? esc(age(seen)) : "Never"}</td><td>${a.logins_30d}</td><td>${a.active_days_30d}</td><td title="${esc(a.search_keywords.join(", "))}">${a.searches_enabled}/${a.searches_total}</td><td>${a.alerts_sent_30d}</td><td>${a.opened_total}</td><td>${a.applied_total}</td><td>${a.median_alert_to_open_s == null ? "—" : duration(a.median_alert_to_open_s * 1000)}</td></tr>`;
+      })
+      .join("");
+    if (activityUser) await loadActivityUser(activityUser);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+async function loadActivityUser(id) {
+  activityUser = id;
+  document
+    .querySelectorAll("[data-activity-user]")
+    .forEach((row) => row.classList.toggle("selected", Number(row.dataset.activityUser) === id));
+  try {
+    const data = await api(`admin/activity/${id}`);
+    const a = data.account;
+    const peak = Math.max(1, ...data.daily.map((d) => d.minutes));
+    const bars = data.daily
+      .map(
+        (d) =>
+          `<span class="activity-bar" style="height:${Math.max(d.minutes ? 8 : 2, Math.round((d.minutes / peak) * 100))}%" title="${esc(d.day)}: ${d.minutes} active min, ${d.logins} sign-ins, ${d.opened} opened, ${d.applied} applied"></span>`,
+      )
+      .join("");
+    const searches = data.searches.length
+      ? data.searches
+          .map(
+            (s) =>
+              `<li><b translate="no">${esc(s.keywords)}</b> <span class="muted">· ${esc(s.location)}${s.contract !== "any" ? ` · ${esc(s.contract)}` : ""} · ${esc(s.sources.map(sourceName).join(", "))}${s.synonyms.length ? ` · also: ${esc(s.synonyms.join(", "))}` : ""}${s.enabled ? "" : " · paused"}</span></li>`,
+          )
+          .join("")
+      : '<li class="muted">No saved searches.</li>';
+    const opened = data.opened.length
+      ? data.opened
+          .map(
+            (o) =>
+              `<li><span translate="no">${esc(o.title)} · ${esc(o.company)}</span> <span class="muted">· ${esc(sourceName(o.source))} · opened ${esc(age(o.opened_at))}${o.sent_at && o.opened_at >= o.sent_at ? ` (${duration((o.opened_at - o.sent_at) * 1000)} after alert)` : ""}</span>${o.applied ? ' <span class="badge">Applied</span>' : ""}</li>`,
+          )
+          .join("")
+      : '<li class="muted">No offers opened yet.</li>';
+    const events = data.events.length
+      ? data.events
+          .map(
+            (e) =>
+              `<li><small>${esc(date(e.created_at))}</small> <b>${esc(activityLabels[e.kind] || e.kind)}</b> <span class="muted" translate="no">${esc(activityText(e))}</span></li>`,
+          )
+          .join("")
+      : '<li class="muted">No activity recorded yet.</li>';
+    $("activity-detail").innerHTML = `<section class="activity-detail"><div class="heading-row"><div><p class="eyebrow">ACCOUNT</p><h2 translate="no">${esc(a.username)}</h2><p class="muted">Joined ${esc(date(a.created_at))} · ${a.logins_total} sign-ins · ${a.active_minutes_7d} active min in 7 days · ${a.opened_not_applied} opened, not applied · ${a.tracked_total} tracked · ${a.offers_found_30d} offers found in 30 days</p></div></div><h3>Active minutes, last 30 days</h3><div class="activity-bars" role="img" aria-label="Active minutes per day over the last 30 days">${bars}</div><div class="activity-columns"><div><h3>What they search for</h3><ul class="activity-list">${searches}</ul><h3>Offers opened</h3><ul class="activity-list">${opened}</ul></div><div><h3>Timeline</h3><ul class="activity-list timeline">${events}</ul></div></div></section>`;
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+$("activity-refresh").addEventListener("click", refreshActivity);
+document.addEventListener("click", (event) => {
+  const row = event.target.closest("[data-activity-user]");
+  if (row) loadActivityUser(Number(row.dataset.activityUser));
+});
+document.addEventListener("keydown", (event) => {
+  const row = event.target.closest?.("[data-activity-user]");
+  if (row && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    loadActivityUser(Number(row.dataset.activityUser));
+  }
+});
 async function refreshUsers() {
   try {
     const users = await api("users");
