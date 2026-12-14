@@ -1379,6 +1379,7 @@ pre {
   gap: 6px;
 }
 .employer-options [hidden] { display: none; }
+.employer-select-all { margin-top: 10px; font-weight: 600; }
 .employer-connections { max-height: 320px; overflow-y: auto; margin-top: 12px; }
 .term-suggestions p {
   margin: 4px 0;
