@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -71,6 +72,8 @@ def page(ui_server):
         page = browser.new_page(viewport={"width": 1440, "height": 1000})
         errors = []
         page.on("pageerror", lambda error: errors.append(str(error)))
+        # The administrator has seen the getting started guide; its own test opens it.
+        page.add_init_script("localStorage.setItem('jw-guide-1', 'skipped')")
         page.goto(ui_server)
         page.locator("#auth-dialog").wait_for(state="visible")
         page.locator("#login-username").fill("admin")
@@ -370,13 +373,22 @@ def test_rejected_recruiter_ban_closes_popup_and_shows_reason(page):
 
 def test_account_registration_and_private_telegram_settings(page):
     page.evaluate('document.getElementById("auth-dialog").showModal()')
-    page.get_by_role("button", name="Create an account", exact=True).click()
-    page.locator("#register-username").fill("ui_private_user")
+    page.get_by_role("button", name="Create a free account", exact=True).click()
+    page.locator("#register-email").fill("New.Person@Example.com")
     page.locator("#register-password").fill("ui-private-pass-123")
+    page.locator("#register-confirm").fill("ui-private-pass-124")
+    page.get_by_role("button", name="Create account", exact=True).click()
+    page.get_by_text("The two passwords don’t match.", exact=True).wait_for()
+    page.locator("#register-confirm").fill("ui-private-pass-123")
     page.get_by_role("button", name="Create account", exact=True).click()
     page.locator("#auth-dialog").wait_for(state="hidden")
-    page.locator("#current-user").get_by_text("ui_private_user", exact=True).wait_for()
+    page.locator("#current-user").get_by_text("new.person@example.com", exact=True).wait_for()
     assert page.locator("#users-nav").is_hidden()
+    # A new account lands in the getting started guide, which can be skipped.
+    page.locator("#guide-dialog").wait_for(state="visible")
+    page.get_by_role("heading", name="Welcome to Job Watcher", exact=True).wait_for()
+    page.locator("#guide-skip").click()
+    page.locator("#guide-dialog").wait_for(state="hidden")
 
     page.get_by_role("button", name="Telegram delivery").click()
     page.locator("#telegram-token").fill("private-test-bot-token")
@@ -641,7 +653,9 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
     strip.get_by_text("Stalled", exact=True).wait_for()
     assert "0 sources watching" in strip.inner_text()
     assert strip.locator(".health-chip.warning").count() == 2
-    assert strip.locator(".health-chip.idle", has_text="1 not available").count() == 1
+    # Placeholder sources (APEC here) are left out of health tracking entirely.
+    assert "not available" not in strip.inner_text()
+    assert page.locator("#kpi-healthy").inner_text() == "0/2"
     assert "Needs attention" not in strip.inner_text()
     # The feed sits directly under the strip; stats and source cards are folded away.
     order = page.evaluate(
@@ -653,12 +667,18 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
     assert not page.locator("#connections").is_visible()
     strip.locator("[data-health-source='linkedin']").click()
     page.locator("#connections").wait_for()
-    apec = page.locator("#connections .connection", has_text="APEC")
-    assert apec.locator(".badge.idle").inner_text() == "Not available"
+    assert page.locator("#connections .connection", has_text="APEC").count() == 0
+    # Boards no active search uses are hidden too.
+    assert page.locator("#connections .connection", has_text="Welcome to the Jungle").count() == 0
+    assert page.locator("#connections .connection").count() == 2
     page.get_by_role("button", name="Saved searches").click()
     card = page.locator("#searches .search-card")
     assert card.locator(".badge").first.inner_text() == "Watching"
-    assert "Not available" in card.inner_text()
+    # Only placeholder sources here, so the website list stays folded until asked for.
+    assert card.locator("details.search-sources").get_attribute("open") is None
+    assert "Tracked websites 2" in card.locator("summary").inner_text()
+    card.locator("details.search-sources summary").click()
+    assert "Not available" not in card.inner_text()
     assert "requires access approval" not in card.inner_text()
     page.set_viewport_size({"width": 390, "height": 844})
     page.get_by_role("button", name="Opportunity radar").click()
@@ -895,3 +915,81 @@ def test_employer_select_all_checks_every_company_and_respects_the_filter(page):
     select_all.check()
     expect(page.locator("#employer-selected-count")).to_have_text("1 selected")
     expect(page.locator("#search-schneider")).to_be_checked()
+
+
+def test_search_websites_are_collapsed_and_ban_form_is_spaced(page):
+    from playwright.sync_api import expect
+
+    page.get_by_role("button", name="＋ New search", exact=True).first.click()
+    page.locator("#search-name").fill("Collapsed sites")
+    page.locator("#search-keywords").fill("cloud")
+    page.locator("#search-enabled").uncheck()
+    page.locator("#save-search").click()
+    expect(page.locator("#search-dialog")).not_to_be_visible()
+    page.locator('[data-page="searches"]').click()
+    card = page.locator(".search-card").filter(has_text="Collapsed sites")
+    sites = card.locator("details.search-sources")
+    expect(sites).not_to_have_attribute("open", "")
+    expect(card.locator(".search-health").first).to_be_hidden()
+    sites.locator("summary").click()
+    expect(card.locator(".search-health").first).to_be_visible()
+    # Stays open when the dashboard re-renders on its refresh cycle.
+    page.evaluate("renderSearches()")
+    card = page.locator(".search-card").filter(has_text="Collapsed sites")
+    expect(card.locator("details.search-sources")).to_have_attribute("open", "")
+
+    page.locator('[data-page="bans"]').click()
+    page.locator("#ban-name").fill("Acme")
+    page.get_by_role("button", name="Ban recruiter", exact=True).click()
+    page.locator("#banned-recruiters").get_by_text("Acme", exact=True).wait_for()
+    field = page.locator("#ban-name").bounding_box()
+    button = page.locator("#ban-form button").bounding_box()
+    first = page.locator("#banned-recruiters .job").first.bounding_box()
+    # Button sits beside the field and the list starts below the form with a gap.
+    assert button["x"] >= field["x"] + field["width"]
+    assert first["y"] >= button["y"] + button["height"] + 8
+
+
+def test_getting_started_guide_walks_through_and_finds_the_chat(page):
+    from playwright.sync_api import expect
+
+    def detect(route):
+        assert route.request.post_data_json == {"bot_token": "123456789:AAH-test-token-abcdefghij"}
+        route.fulfill(json={"bot": "my_alerts_bot", "chats": [{"id": "4242", "name": "Mo"}]})
+
+    page.route("**/api/telegram/detect-chat", detect)
+    page.locator('[data-action="guide"]').click()
+    dialog = page.locator("#guide-dialog")
+    expect(dialog).to_be_visible()
+    page.locator("#guide-next").click()
+    expect(page.locator("#guide-title")).to_have_text("Get offers on Telegram")
+    page.locator("#guide-token").fill("123456789:AAH-test-token-abcdefghij")
+    page.locator("#guide-detect").click()
+    expect(page.locator("#guide-chat-id")).to_have_value("4242")
+    expect(page.locator("#guide-bot-link a")).to_have_attribute("href", "https://t.me/my_alerts_bot")
+    page.locator("#guide-next").click()
+    expect(page.locator("#guide-title")).to_have_text("Create your first search")
+    page.locator("#guide-new-search").click()
+    expect(page.locator("#search-dialog")).to_be_visible()
+    page.locator("#search-name").fill("Guide search")
+    page.locator("#search-keywords").fill("cloud")
+    page.locator("#search-enabled").uncheck()
+    page.locator("#save-search").click()
+    expect(page.locator("#guide-title")).to_have_text("Ask Claude about your offers")
+    page.locator("#guide-next").click()
+    expect(page.locator("#guide-summary")).to_contain_text("1 saved search on watch.")
+    page.locator("#guide-next").click()
+    expect(dialog).to_be_hidden()
+    assert page.evaluate("localStorage.getItem('jw-guide-1')") == "done"
+
+
+def test_priority_company_suggestions_and_mcp_page(page):
+    from playwright.sync_api import expect
+
+    page.get_by_role("button", name="Priority companies").click()
+    page.locator("#priority-name").fill("worl")
+    expect(page.locator("#company-suggestions option[value='Worldline']")).to_have_count(1)
+    page.get_by_role("button", name="AI assistant (MCP)").click()
+    expect(page.locator("#mcp-url")).to_have_value(re.compile(r"/mcp$"))
+    expect(page.locator("#mcp-admin")).to_be_visible()
+    expect(page.locator("#mcp-rows")).to_contain_text("Nobody has connected Claude yet.")

@@ -261,7 +261,7 @@ class RecruiterBan(BaseModel):
 
 
 class LoginInput(BaseModel):
-    username: str = Field(min_length=1, max_length=80)
+    username: str = Field(min_length=1, max_length=254)
     password: str = Field(min_length=1, max_length=256)
 
     @field_validator("username")
@@ -276,6 +276,35 @@ class LoginInput(BaseModel):
 class UserCreate(BaseModel):
     username: str = Field(min_length=3, max_length=40, pattern=r"^[A-Za-z0-9_.-]+$")
     password: str = Field(min_length=10, max_length=256)
+
+
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+class RegisterInput(BaseModel):
+    """Self sign-up: an email address (new form) or a username (older clients)."""
+
+    email: str | None = Field(default=None, max_length=254)
+    username: str | None = Field(
+        default=None, min_length=3, max_length=40, pattern=r"^[A-Za-z0-9_.-]+$"
+    )
+    password: str = Field(min_length=10, max_length=256)
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, value):
+        if value is None:
+            return None
+        value = value.strip().lower()
+        if not EMAIL_PATTERN.match(value):
+            raise ValueError("Enter a valid email address")
+        return value
+
+    @model_validator(mode="after")
+    def need_identity(self):
+        if not self.email and not self.username:
+            raise ValueError("Enter your email address")
+        return self
 
 
 class PasswordChange(BaseModel):

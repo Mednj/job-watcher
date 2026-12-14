@@ -227,13 +227,13 @@ function sourceHealth(source, active) {
   return { searches, errors, latest, unavailable, label, tone, problem };
 }
 function renderHealthStrip(active) {
+  // Only sources that work and that an active search uses count as tracked.
   const watched = sources
     .map((source) => ({ source, ...sourceHealth(source, active) }))
-    .filter((h) => h.searches.length);
+    .filter((h) => h.searches.length && !h.unavailable);
   const ok = watched.filter((h) => h.label === "Monitoring"),
     problems = watched.filter((h) => h.problem),
     starting = watched.filter((h) => h.label === "Starting"),
-    unavailable = watched.filter((h) => h.unavailable),
     latest = Math.max(0, ...watched.map((h) => h.latest));
   const tone = !state.status.monitor_running || problems.length ? "warning" : "";
   const summary = !watched.length
@@ -241,11 +241,10 @@ function renderHealthStrip(active) {
     : `${ok.length} ${ok.length === 1 ? "source" : "sources"} watching${latest ? ` · last success ${esc(age(latest))}` : ""}`;
   const chip = (h) =>
     `<button type="button" class="health-chip ${h.tone}" data-health-source="${esc(h.source)}" title="${esc(h.errors[0]?.error || h.label)}"><b>${esc(sourceName(h.source))}</b> <span>${h.label}</span></button>`;
-  const working = watched.filter((h) => !h.unavailable);
-  $("kpi-healthy").textContent = working.length ? `${ok.length}/${working.length}` : "—";
-  $("kpi-healthy").parentElement.classList.toggle("warning", ok.length < working.length);
+  $("kpi-healthy").textContent = watched.length ? `${ok.length}/${watched.length}` : "—";
+  $("kpi-healthy").parentElement.classList.toggle("warning", ok.length < watched.length);
   $("health-strip").className = `health-strip ${tone}`;
-  $("health-strip").innerHTML = `<span class="health-summary"><span class="dot${tone ? " error" : ""}"></span>${state.status.monitor_running ? summary : "Monitoring stopped"}</span>${problems.map(chip).join("")}${starting.length ? `<span class="health-chip idle"><span>${starting.length} starting</span></span>` : ""}${unavailable.length ? `<span class="health-chip idle" title="${esc(unavailable.map((h) => sourceName(h.source)).join(", "))}: no working integration yet"><span>${unavailable.length} not available</span></span>` : ""}<button type="button" class="text-button health-details" data-health-source="">All sources</button>`;
+  $("health-strip").innerHTML = `<span class="health-summary"><span class="dot${tone ? " error" : ""}"></span>${state.status.monitor_running ? summary : "Monitoring stopped"}</span>${problems.map(chip).join("")}${starting.length ? `<span class="health-chip idle"><span>${starting.length} starting</span></span>` : ""}<button type="button" class="text-button health-details" data-health-source="">All sources</button>`;
 }
 function renderStatus() {
   const s = state.status,
@@ -288,8 +287,22 @@ function renderStatus() {
     return `<article class="connection${h.unavailable ? " unavailable" : ""}">${logo(source)}<div><h3>${sourceName(source)}</h3><p>${h.searches.length} active ${h.searches.length === 1 ? "search" : "searches"} · ${h.unavailable ? "No working integration yet" : h.latest ? `Last success ${esc(age(h.latest))}` : "Awaiting first scan"}</p>${h.searches.length && !h.unavailable ? pacingDescription(source) : ""}</div><span class="badge ${h.tone}">${h.label}</span></article>`;
   };
   renderHealthStrip(active);
-  $("connections").innerHTML = sources.filter((key) => !employerCatalog[key]).map(renderConnection).join("");
-  $("employer-connections").innerHTML = employerSources.map(renderConnection).join("");
+  // Hide placeholder sources and those no active search uses.
+  const tracked = (key) => !isUnavailable(key) && active.some((search) => search.sources.includes(key));
+  const connectionList = (keys, empty) => {
+    const shown = keys.filter(tracked);
+    return shown.length
+      ? shown.map(renderConnection).join("")
+      : `<p class="muted connections-empty">${empty}</p>`;
+  };
+  $("connections").innerHTML = connectionList(
+    sources.filter((key) => !employerCatalog[key]),
+    "No active search uses a job board yet.",
+  );
+  $("employer-connections").innerHTML = connectionList(
+    employerSources,
+    "No active search uses a company career site yet.",
+  );
   $("employer-active-count").textContent = `${employerSources.filter((key) => active.some((search) => search.sources.includes(key))).length} active`;
   // Guided first run: stays until there is a search and a Telegram bot.
   const hasSearch = s.searches.length > 0;
@@ -393,18 +406,31 @@ function pacingDescription(source) {
 }
 function renderSearches() {
   const searches = state.status.searches;
+  // Keep expanded website lists open across the periodic re-render.
+  const openSearchSources = new Set(
+    [...$("searches").querySelectorAll("details.search-sources[open]")].map((el) => el.dataset.searchSources),
+  );
+  // Lists with a broken website open on their own, unless the user closed them.
+  const closedSearchSources = new Set(
+    [...$("searches").querySelectorAll("details.search-sources[data-auto-open]:not([open])")].map(
+      (el) => el.dataset.searchSources,
+    ),
+  );
   $("searches").innerHTML = searches.length
     ? searches
         .map((s) => {
           // Placeholder sources always report an error; only real breakage is orange.
           const broken = s.source_statuses.some((t) => t.error && !isUnavailable(t.source));
-          const health = s.source_statuses
+          const trackedStatuses = s.source_statuses.filter((t) => !isUnavailable(t.source));
+          const health = trackedStatuses
             .map(
               (t) =>
                 `<div class="search-health"><b>${sourceName(t.source)}</b> · ${!s.enabled ? "Paused" : isUnavailable(t.source) ? "Not available · no working integration yet" : t.error ? "Needs attention" : t.initialized ? "Watching" : "First scan pending"}<br>Last success: ${esc(date(t.last_success))} · ${t.last_count} matches · ${t.last_new} new alerts${t.last_duration_ms != null ? ` · ${(t.last_duration_ms / 1000).toFixed(2)}s scan` : ""}<br>${s.enabled ? `Next eligible check: ${esc(date(Math.max(t.next_check, state.status.sources.find((x) => x.source === t.source)?.next_request || 0)))}` : ""}${t.error && !isUnavailable(t.source) ? `<p class="search-error">${esc(t.error)}</p>` : ""}${s.enabled ? pacingDescription(t.source) : ""}</div>`,
             )
             .join("");
-          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3 translate="no">${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b translate="no">${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${health}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
+          const attention = s.enabled ? s.source_statuses.filter((t) => t.error && !isUnavailable(t.source)).length : 0;
+          const websites = `<details class="search-sources" data-search-sources="${s.id}"${attention ? " data-auto-open" : ""}${openSearchSources.has(String(s.id)) || (attention && !closedSearchSources.has(String(s.id))) ? " open" : ""}><summary>Tracked websites <span class="muted">${trackedStatuses.length}</span>${attention ? `<span class="search-sources-alert">${attention} need${attention === 1 ? "s" : ""} attention</span>` : ""}</summary>${health}</details>`;
+          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3 translate="no">${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b translate="no">${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${websites}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
         })
         .join("")
     : empty(
@@ -436,6 +462,7 @@ async function refresh() {
     state.jobs = jobs;
     renderStatus();
     renderJobs();
+    maybeAutoGuide();
     await refreshBans();
     await refreshPriority();
     if (typeof refreshTracking === "function") await refreshTracking();
@@ -560,6 +587,7 @@ document.addEventListener("click", async (event) => {
     if (button.dataset.page === "activity") refreshActivity();
     if (button.dataset.page === "delivery") loadTelegramSettings();
     if (button.dataset.page === "performance") loadPerformance();
+    if (button.dataset.page === "mcp") loadMcp();
   }
   if (button.hasAttribute("data-health-source")) {
     $("radar-details").open = true;
@@ -573,6 +601,7 @@ document.addEventListener("click", async (event) => {
   if (button.dataset.close) $(button.dataset.close).close();
   if (button.dataset.action === "new-search") searchDialog();
   if (button.dataset.action === "setup") $("setup-dialog").showModal();
+  if (button.dataset.action === "guide") openGuide(0);
   if (button.dataset.action === "telegram") {
     page("delivery");
     loadTelegramSettings();
@@ -882,10 +911,14 @@ $("register-form").addEventListener("submit", async (event) => {
   try {
     const result = await api("auth/register", {
       method: "POST",
-      body: JSON.stringify({
-        username: $("register-username").value.trim(),
-        password: $("register-password").value,
-      }),
+      body: (() => {
+        if ($("register-password").value !== $("register-confirm").value)
+          throw new Error("The two passwords don’t match.");
+        return JSON.stringify({
+          email: $("register-email").value.trim(),
+          password: $("register-password").value,
+        });
+      })(),
     });
     state.token = result.token;
     state.user = result.user;
@@ -895,6 +928,7 @@ $("register-form").addEventListener("submit", async (event) => {
     $("register-form").classList.add("hidden");
     $("auth-form").classList.remove("hidden");
     await refresh();
+    openGuide(0);
   } catch (error) {
     $("register-error").textContent = error.message;
   }
@@ -1260,4 +1294,218 @@ document.addEventListener("click", async (event) => {
   } finally {
     button.disabled = false;
   }
+});
+
+
+// Company name suggestions for Priority companies and Blocked recruiters.
+let suggestTimer;
+async function suggestCompanies(input) {
+  try {
+    const names = await api(`company-suggestions?q=${encodeURIComponent(input.value.trim())}`);
+    const taken = new Set(
+      [...document.querySelectorAll(input.id === "ban-name" ? "[data-unban]" : "#priority-companies [data-priority-company]")].map(
+        (el) => (el.dataset.unban || el.dataset.priorityCompany || "").toLowerCase(),
+      ),
+    );
+    $("company-suggestions").innerHTML = names
+      .filter((name) => !taken.has(name.toLowerCase()))
+      .map((name) => `<option value="${esc(name)}"></option>`)
+      .join("");
+  } catch {
+    // Suggestions are a convenience: typing a name still works without them.
+  }
+}
+for (const id of ["priority-name", "ban-name"]) {
+  $(id).addEventListener("focus", (event) => suggestCompanies(event.target));
+  $(id).addEventListener("input", (event) => {
+    clearTimeout(suggestTimer);
+    suggestTimer = setTimeout(() => suggestCompanies(event.target), 150);
+  });
+}
+
+// AI assistant (MCP) page: how to connect, your usage, and everyone's for admins.
+let mcpUrl = "";
+async function loadMcp() {
+  try {
+    const data = await api("mcp");
+    mcpUrl = data.url;
+    $("mcp-url").value = data.url;
+    $("mcp-disabled").classList.toggle("hidden", data.enabled);
+    const me = data.me;
+    $("mcp-me-title").textContent = me ? `Connected · last used ${age(me.last_used)}` : "Not used yet";
+    $("mcp-me-detail").textContent = me
+      ? `${me.calls_today} requests today · ${me.calls_7d} in 7 days · ${me.calls_total} in total since ${date(me.first_used)}.`
+      : "Once Claude reads your radar, its usage shows here.";
+    $("mcp-admin").classList.toggle("hidden", !data.users);
+    if (!data.users) return;
+    const t = data.totals;
+    $("mcp-kpis").innerHTML = [
+      [t.users, "Accounts that used MCP"],
+      [t.active_7d, "Active in 7 days"],
+      [t.calls_7d, "Requests in 7 days"],
+    ]
+      .map(([n, label]) => `<article class="kpi"><strong>${n}</strong><span>${label}</span></article>`)
+      .join("");
+    const peak = Math.max(1, ...data.daily.map((d) => d.calls));
+    $("mcp-bars").innerHTML = data.daily
+      .map(
+        (d) =>
+          `<span class="activity-bar" style="height:${Math.max(d.calls ? 8 : 2, Math.round((d.calls / peak) * 100))}%" title="${esc(d.day)}: ${d.calls} requests"></span>`,
+      )
+      .join("");
+    $("mcp-rows").innerHTML = data.users.length
+      ? data.users
+          .map((u) => {
+            const top = Object.entries(u.endpoints_30d)
+              .slice(0, 2)
+              .map(([name, calls]) => `${name} (${calls})`)
+              .join(", ");
+            return `<tr><th scope="row"><span translate="no">${esc(u.username)}</span></th><td>${esc(age(u.last_used))}</td><td>${esc(date(u.first_used))}</td><td>${u.calls_today}</td><td>${u.calls_7d}</td><td>${u.calls_30d}</td><td>${u.active_days_30d}</td><td>${esc(top || "—")}</td></tr>`;
+          })
+          .join("")
+      : '<tr><td colspan="8" class="muted">Nobody has connected Claude yet.</td></tr>';
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+$("mcp-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("mcp-url").value);
+    toast("Connector URL copied.");
+  } catch {
+    $("mcp-url").select();
+  }
+});
+
+// Getting started guide: Telegram, first search, optional Claude. Skippable.
+const GUIDE_STEPS = [
+  ["GETTING STARTED", "Welcome to Job Watcher"],
+  ["STEP 1 OF 3 · ALERTS", "Get offers on Telegram"],
+  ["STEP 2 OF 3 · YOUR RADAR", "Create your first search"],
+  ["STEP 3 OF 3 · OPTIONAL", "Ask Claude about your offers"],
+  ["ALL DONE", "Your radar is running"],
+];
+let guideStep = 0,
+  guideResume = null,
+  guideAutoChecked = false;
+const guideKey = () => `jw-guide-${state.user?.id || "anon"}`;
+function renderGuide() {
+  document.querySelectorAll(".guide-step").forEach((el) => {
+    el.hidden = Number(el.dataset.step) !== guideStep;
+  });
+  document.querySelectorAll(".guide-dots li").forEach((dot, index) => {
+    dot.classList.toggle("active", index === guideStep);
+    dot.classList.toggle("done", index < guideStep);
+  });
+  $("guide-step-label").textContent = GUIDE_STEPS[guideStep][0];
+  $("guide-title").textContent = GUIDE_STEPS[guideStep][1];
+  $("guide-back").hidden = guideStep === 0;
+  $("guide-skip").hidden = guideStep === GUIDE_STEPS.length - 1;
+  $("guide-next").textContent =
+    guideStep === 0 ? "Let’s start" : guideStep === GUIDE_STEPS.length - 1 ? "Go to my radar" : "Next";
+  const s = state.status;
+  $("guide-telegram-done").classList.toggle("hidden", !s?.telegram_configured);
+  $("guide-search-done").classList.toggle("hidden", !s?.searches.length);
+  $("guide-mcp-url").textContent = mcpUrl || `${location.origin}/mcp`;
+  if (guideStep === GUIDE_STEPS.length - 1) {
+    const item = (ok, text, todo) =>
+      `<li class="${ok ? "done" : ""}">${ok ? "✓" : "○"} ${ok ? text : todo}</li>`;
+    $("guide-summary").innerHTML = [
+      item(s?.telegram_configured, "Telegram alerts are connected.", "Telegram is not connected yet: open Telegram delivery when you’re ready."),
+      item(s?.searches.length, `${s?.searches.length} saved ${s?.searches.length === 1 ? "search" : "searches"} on watch.`, "No search yet: create one from Saved searches."),
+    ].join("");
+  }
+}
+function openGuide(step = 0) {
+  guideStep = step;
+  guideResume = null;
+  renderGuide();
+  if (!$("guide-dialog").open) $("guide-dialog").showModal();
+}
+function finishGuide(outcome) {
+  localStorage.setItem(guideKey(), outcome);
+  $("guide-dialog").close();
+}
+function maybeAutoGuide() {
+  if (guideAutoChecked || !state.user) return;
+  guideAutoChecked = true;
+  const s = state.status;
+  if (localStorage.getItem(guideKey())) return;
+  if (s.searches.length && s.telegram_configured) return;
+  if (document.querySelector("dialog[open]")) return;
+  openGuide(0);
+}
+$("guide-dialog").addEventListener("click", (event) => {
+  const action = event.target.closest("[data-guide]")?.dataset.guide;
+  if (action === "skip") finishGuide("skipped");
+  if (action === "back") {
+    guideStep = Math.max(0, guideStep - 1);
+    renderGuide();
+  }
+  if (action === "next") {
+    if (guideStep === GUIDE_STEPS.length - 1) return finishGuide("done");
+    guideStep += 1;
+    renderGuide();
+  }
+});
+$("guide-dialog").addEventListener("cancel", () => localStorage.setItem(guideKey(), "skipped"));
+$("guide-detect").addEventListener("click", async () => {
+  $("guide-detect").disabled = true;
+  $("guide-chat-status").textContent = "Looking…";
+  try {
+    const result = await api("telegram/detect-chat", {
+      method: "POST",
+      body: JSON.stringify({ bot_token: $("guide-token").value.trim() }),
+    });
+    if (result.bot)
+      $("guide-bot-link").innerHTML = ` (<a href="https://t.me/${encodeURIComponent(result.bot)}" target="_blank" rel="noopener noreferrer">@${esc(result.bot)}</a>)`;
+    const chat = result.chats[result.chats.length - 1];
+    if (chat) {
+      $("guide-chat-id").value = chat.id;
+      $("guide-chat-status").textContent = `Found: ${chat.name || chat.id}`;
+    } else {
+      $("guide-chat-status").textContent = `No message yet. Open @${result.bot || "your bot"}, press Start, then try again.`;
+    }
+  } catch (error) {
+    $("guide-chat-status").textContent = error.message;
+  } finally {
+    $("guide-detect").disabled = false;
+  }
+});
+$("guide-telegram-save").addEventListener("click", async () => {
+  const button = $("guide-telegram-save");
+  button.disabled = true;
+  $("guide-telegram-result").textContent = "";
+  try {
+    if (!$("guide-chat-id").value.trim()) throw new Error("Select “Find my chat” first, or type your chat ID.");
+    await api("telegram/settings", {
+      method: "PUT",
+      body: JSON.stringify({ bot_token: $("guide-token").value.trim(), chat_id: $("guide-chat-id").value.trim() }),
+    });
+    $("guide-token").value = "";
+    await api("telegram/test", { method: "POST" });
+    $("guide-telegram-result").textContent = "✓ Saved. A test message is on its way to Telegram.";
+    await refresh();
+    renderGuide();
+  } catch (error) {
+    $("guide-telegram-result").textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+});
+$("guide-new-search").addEventListener("click", () => {
+  guideResume = 3;
+  $("guide-dialog").close();
+  searchDialog();
+});
+$("search-dialog").addEventListener("close", () => {
+  if (guideResume == null) return;
+  guideResume = null;
+  // Let the save and its refresh land, then continue where the guide left off.
+  setTimeout(() => openGuide(state.status?.searches.length ? 3 : 2), 700);
+});
+$("guide-open-mcp").addEventListener("click", () => {
+  finishGuide("done");
+  page("mcp");
+  loadMcp();
 });

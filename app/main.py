@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Literal
 from urllib.parse import urlsplit
 
+import httpx
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -26,6 +27,7 @@ from app.models import (
     LoginInput,
     PasswordChange,
     RecruiterBan,
+    RegisterInput,
     SearchInput,
     Source,
     SynonymInput,
@@ -33,6 +35,7 @@ from app.models import (
     TrackingCreate,
     TrackingUpdate,
     UserCreate,
+    normalize,
 )
 from app.monitor import Monitor
 from app.performance import source_performance
@@ -40,7 +43,7 @@ from app.preview import preview
 from app.providers import UNAVAILABLE
 from app.publication import publication_is_precise
 from app.store import Store
-from app.telegram import DeliveryError, Telegram
+from app.telegram import DeliveryError, Telegram, detect_chats
 
 STATIC = Path(__file__).parent / "static"
 logger = logging.getLogger(__name__)
@@ -163,7 +166,17 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                 host = request.client.host if request.client else ""
                 if user:
                     request.state.user = user
-                    touch(request, user["id"])
+                    if request.headers.get("user-agent", "").startswith("job-watcher-mcp"):
+                        # Requests the MCP server makes for an AI assistant (Claude...).
+                        try:
+                            activity.mcp_call(
+                                request.app.state.store.db, user["id"], request.url.path,
+                                settings.timezone,
+                            )
+                        except Exception:
+                            logger.exception("Could not record MCP usage")
+                    else:
+                        touch(request, user["id"])
                 elif not settings.access_token:
                     if host not in ("127.0.0.1", "::1", "localhost", "testclient"):
                         return JSONResponse(
@@ -303,14 +316,24 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         }
 
     @app.post("/api/auth/register", status_code=201)
-    async def register(credentials: UserCreate, request: Request):
+    async def register(credentials: RegisterInput, request: Request):
         if not check_auth_rate_limit(request, "register", 5, 3600):
             raise HTTPException(429, "Too many accounts created from this connection. Try later.")
+        store = request.app.state.store
+        email = credentials.email or ""
+        if email and store.authenticate_identity_taken(email):
+            raise HTTPException(409, "An account already uses that email. Sign in instead.")
         try:
-            user = request.app.state.store.add_user(credentials.username, credentials.password)
+            # Email sign-ups use the address as their sign-in name too.
+            user = store.add_user(credentials.username or email, credentials.password, email)
         except Exception as exc:
             if "UNIQUE constraint failed" in str(exc):
-                raise HTTPException(409, "That username is already in use") from None
+                raise HTTPException(
+                    409,
+                    "An account already uses that email. Sign in instead."
+                    if email
+                    else "That username is already in use",
+                ) from None
             raise
         track(
             request, "register",
@@ -366,6 +389,18 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             "events": events,
             "open_incidents": list(store.open_incidents().values()),
             "last_id": max((event["id"] for event in events), default=after),
+        }
+
+    @app.get("/api/mcp")
+    async def mcp_info(request: Request):
+        """How to connect an AI assistant over MCP, and who has used it."""
+        url = (settings.mcp_public_url or str(request.base_url)).rstrip("/") + "/mcp"
+        return {
+            "enabled": bool(settings.mcp_public_url),
+            "url": url,
+            **activity.mcp_overview(
+                request.app.state.store.db, request.state.user, timezone=settings.timezone
+            ),
         }
 
     @app.get("/api/admin/activity")
@@ -431,11 +466,67 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         track(request, "telegram_connected")
         return request.app.state.store.telegram_settings(request.state.user["id"])
 
+    @app.post("/api/telegram/detect-chat")
+    async def detect_telegram_chat(request: Request):
+        """List chats that wrote to the bot (after /start) so the guide can fill the id."""
+        try:
+            body = await request.json()
+        except ValueError:
+            body = {}
+        token = str((body or {}).get("bot_token") or "").strip()[:256]
+        if not token:
+            token = (request.app.state.store.user(request.state.user["id"]) or {}).get(
+                "telegram_token", ""
+            )
+        try:
+            async with httpx.AsyncClient(timeout=10) as client:
+                return await detect_chats(token, client)
+        except DeliveryError as exc:
+            raise HTTPException(400, str(exc)) from None
+
     @app.delete("/api/telegram/settings")
     async def clear_telegram_settings(request: Request):
         request.app.state.store.clear_telegram_settings(request.state.user["id"])
         track(request, "telegram_removed")
         return {"configured": False, "chat_id": ""}
+
+    company_index = {"built": 0.0, "names": []}
+
+    def company_names():
+        """Known companies (catalog first, then by offer count), rebuilt every 10 min."""
+        if time.time() - company_index["built"] > 600:
+            seen, names = set(), []
+            catalog = [(value["name"], 10**9) for value in EMPLOYERS.values()]
+            counts = app.state.store.company_counts()
+            for name, count in sorted(catalog + counts, key=lambda item: -item[1]):
+                key = normalize(name)
+                if key and key not in seen and key not in ("not listed", "unknown"):
+                    seen.add(key)
+                    names.append((name, key))
+            company_index.update(built=time.time(), names=names)
+        return company_index["names"]
+
+    @app.get("/api/company-suggestions")
+    async def company_suggestions(
+        request: Request,
+        q: str = Query(default="", max_length=100),
+        limit: int = Query(default=12, ge=1, le=50),
+    ):
+        query = normalize(q)
+        names = company_names()
+        if not query:
+            return [name for name, _ in names[:limit]]
+        starts = [name for name, key in names if key.startswith(query)]
+        words = [
+            name for name, key in names
+            if not key.startswith(query) and any(w.startswith(query) for w in key.split())
+        ]
+        inside = [
+            name for name, key in names
+            if query in key and not key.startswith(query)
+            and not any(w.startswith(query) for w in key.split())
+        ]
+        return (starts + words + inside)[:limit]
 
     @app.get("/api/priority-companies")
     async def priority_companies(request: Request):
@@ -655,7 +746,6 @@ def _mount_remote_mcp(app, settings):
     the signed-in user, so the MCP layer needs no access to the database or internals.
     Mounted last: every route defined above keeps priority.
     """
-    import httpx
     from job_watcher_mcp.remote import build_remote_app
 
     remote = build_remote_app(
