@@ -993,3 +993,41 @@ def test_priority_company_suggestions_and_mcp_page(page):
     expect(page.locator("#mcp-url")).to_have_value(re.compile(r"/mcp$"))
     expect(page.locator("#mcp-admin")).to_be_visible()
     expect(page.locator("#mcp-rows")).to_contain_text("Nobody has connected Claude yet.")
+
+
+def test_offer_search_ignores_browser_autofill_and_keeps_typed_text(page):
+    # A password field outside any form makes browsers treat every formless box as a login.
+    assert page.evaluate(
+        "[...document.querySelectorAll('input[type=password]')].every((input) => input.form)"
+    )
+    requested = []
+    page.on(
+        "request",
+        lambda request: "/api/jobs?" in request.url and requested.append(request.url),
+    )
+    # What a password manager does: set the value and fire input, with no typing.
+    page.evaluate(
+        """() => {
+          for (const id of ['job-query', 'tracking-query']) {
+            const input = document.getElementById(id);
+            input.value = 'admin';
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+        }"""
+    )
+    assert page.locator("#job-query").input_value() == ""
+    assert page.locator("#tracking-query").input_value() == ""
+    # A value filled in without any event is also dropped at the next refresh.
+    page.evaluate("document.getElementById('job-query').value = 'admin'")
+    with page.expect_response(lambda response: "/api/jobs?" in response.url):
+        page.locator("#source-filter").select_option("linkedin")
+    assert page.locator("#job-query").input_value() == ""
+    assert not any("q=admin" in url for url in requested)
+    with page.expect_response(lambda response: "q=devops" in response.url):
+        page.locator("#job-query").fill("devops")
+    assert page.locator("#job-query").input_value() == "devops"
+    with page.expect_response(
+        lambda response: "q=dev" in response.url and "q=devops" not in response.url
+    ):
+        page.locator("#job-query").press("Backspace")
+        page.locator("#job-query").press("Backspace")

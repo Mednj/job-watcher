@@ -20,6 +20,33 @@ document.addEventListener("visibilitychange", () => {
 window.addEventListener("pagehide", () =>
   localStorage.setItem(lastVisitKey, String(Date.now() / 1000)),
 );
+// Password managers sometimes put the saved login ("admin") into the offer
+// searches, which silently hides new offers. A search box only keeps text the
+// person typed, pasted or dropped there; anything else is wiped.
+const typedSearch = new Map();
+function guardSearchInput(id) {
+  const input = $(id);
+  let lastEdit = 0;
+  const mark = () => (lastEdit = Date.now());
+  for (const type of ["keydown", "beforeinput", "paste", "drop", "cut"])
+    input.addEventListener(type, mark);
+  // Registered before the page's own listeners, so it can stop them.
+  input.addEventListener("input", (event) => {
+    if (input.value && Date.now() - lastEdit > 1500) {
+      input.value = typedSearch.get(id) || "";
+      event.stopImmediatePropagation();
+      return;
+    }
+    typedSearch.set(id, input.value);
+  });
+}
+for (const id of ["job-query", "tracking-query", "employer-query"]) guardSearchInput(id);
+// The search text to filter by; drops a value that was filled in silently.
+function searchText(id) {
+  const input = $(id);
+  if (input.value && input.value !== typedSearch.get(id)) input.value = "";
+  return input.value.trim();
+}
 function setTheme(theme) {
   const light = theme === "light";
   document.documentElement.dataset.theme = light ? "light" : "dark";
@@ -83,7 +110,7 @@ function updateEmployerCount() {
   syncEmployerSelectAll();
 }
 $("employer-query").addEventListener("input", () => {
-  const query = $("employer-query").value.trim().toLocaleLowerCase();
+  const query = searchText("employer-query").toLocaleLowerCase();
   for (const key of employerSources)
     $(`search-${key}`).closest("label").hidden = !sourceNames[key].toLocaleLowerCase().includes(query);
   syncEmployerSelectAll();
@@ -452,8 +479,8 @@ async function refresh() {
     if (state.filter === "history") params.set("include_unmatched", "true");
     else if (state.filter === "opened") params.set("opened", "true");
     else if (state.filter) params.set("status", state.filter);
-    if ($("job-query").value.trim())
-      params.set("q", $("job-query").value.trim());
+    const query = searchText("job-query");
+    if (query) params.set("q", query);
     const [status, jobs] = await Promise.all([
       api("status"),
       api(`jobs?${params}`),
@@ -1472,6 +1499,7 @@ $("guide-detect").addEventListener("click", async () => {
     $("guide-detect").disabled = false;
   }
 });
+$("guide-telegram-form").addEventListener("submit", (event) => event.preventDefault());
 $("guide-telegram-save").addEventListener("click", async () => {
   const button = $("guide-telegram-save");
   button.disabled = true;
