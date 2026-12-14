@@ -57,6 +57,7 @@ const FR = {
   "Search title, company…": "Titre, entreprise…",
   "All platforms": "Tous les sites",
   "Company career sites": "Sites carrières d’entreprises",
+  "Select all": "Tout sélectionner",
   "Found: newest first": "Trouvées : plus récentes",
   "Published: newest first ↓": "Publiées : plus récentes ↓",
   "Published: oldest first ↑": "Publiées : plus anciennes ↑",
