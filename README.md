@@ -47,6 +47,28 @@ job before another candidate or captures every listing on a site.
   manage statuses, dates, notes, and change history in **My applications**. Existing
   applied offers are not added automatically. Gmail sync is not yet connected.
 
+## Architecture and deployment
+
+![Architecture: devices, Anthropic cloud, Cloudflare and the home server](docs/images/architecture.png)
+
+<sub>Made in Lucidchart: [editable version](https://lucid.app/lucidchart/a90eee33-0c9d-46e9-919d-7d346bd908aa/view).</sub>
+
+Job Watcher runs on a **home server** (Ubuntu VM) with Docker Compose: the FastAPI
+app (dashboard, REST API, scanner, remote MCP endpoint) and a dedicated Chromium
+for JobTeaser. Cloudflare publishes it at
+[job-watcher.yndevs.com](https://job-watcher.yndevs.com/) with TLS; nothing runs in a
+public cloud.
+
+- **Data:** SQLite on the host (`jobs.sqlite3`; OAuth tokens for the MCP endpoint in
+  `mcp-auth.sqlite3`), backed up and integrity-checked before every deployment.
+- **CI/CD:** GitHub Actions. Hosted runners test pull requests; a **self-hosted runner on
+  the server** runs the isolated pre-production verification and the production deploy.
+- **Promotion:** feature branch → `dev` → `test` → `pre-prod` → `main`, each step a pull
+  request. `pre-prod` builds and tests on the server with no network and no production
+  data; `main` deploys (backup, rollback images, `docker compose up`, health check).
+- **Alerts:** each user's own Telegram bot; service health goes to the admin
+  Monitoring page.
+
 ## AI agents (MCP)
 
 Job Watcher serves a remote [MCP](https://modelcontextprotocol.io) endpoint at
@@ -56,7 +78,9 @@ Job Watcher account; the tools are read-only and see only your own data. The too
 and OAuth layer live in
 [mcp-integration-for-job-application](https://github.com/Mednj/mcp-integration-for-job-application),
 which also runs locally over stdio. In Claude: **Customize > Connectors > Add custom
-connector**, URL `https://<your-host>/mcp`.
+connector**, URL `https://job-watcher.yndevs.com/mcp` (or your own host), then sign in.
+
+![OAuth sign-in and tool call](docs/images/mcp-oauth-flow.png)
 
 The endpoint is enabled when `MCP_PUBLIC_URL` or `APP_PUBLIC_ORIGIN` holds the public
 HTTPS origin; `MCP_REMOTE=off` disables it.
