@@ -2,7 +2,7 @@
 
 Two tables:
 - `source_checks`: one row per request to a source (search, page, outcome, HTTP code,
-  duration, offers returned and new). Kept CHECK_DETAIL_DAYS (default 14).
+  duration, offers returned and new). Kept CHECK_DETAIL_DAYS (default 7, about 1.5 M rows).
 - `source_check_hours`: per source and hour totals, kept CHECK_HOURLY_DAYS (default 180),
   so success rates and blocked time stay available long after the detail is purged.
 
@@ -68,7 +68,7 @@ class CheckLog:
     def __init__(self, db):
         self.db = db
         ensure_schema(db)
-        self.detail_days = max(1, int(os.getenv("CHECK_DETAIL_DAYS", "14")))
+        self.detail_days = max(1, int(os.getenv("CHECK_DETAIL_DAYS", "7")))
         self.hourly_days = max(7, int(os.getenv("CHECK_HOURLY_DAYS", "180")))
         self.next_purge = 0
 
