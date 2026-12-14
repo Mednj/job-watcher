@@ -1,0 +1,395 @@
+"""Phone paging (ntfy), self-healing and the one-call Claude diagnosis."""
+
+import asyncio
+import json
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from fastapi.testclient import TestClient
+
+from app import diagnosis
+from app.config import Settings
+from app.main import create_app
+from app.models import SearchInput
+from app.monitor import Monitor
+from app.store import Store
+
+T0 = 1_800_000_000.0
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [T0]
+    monkeypatch.setattr("time.time", lambda: now[0])
+    return now
+
+
+@pytest.fixture
+def store(tmp_path):
+    database = Store(str(tmp_path / "oncall.sqlite3"))
+    yield database
+    database.close()
+
+
+@pytest.fixture(autouse=True)
+def no_key(monkeypatch):
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+
+
+def search(store, source="linkedin"):
+    return store.add_search(
+        SearchInput(name="Cloud", source=source, keywords="cloud", interval_seconds=60)
+    )
+
+
+class Phone:
+    """Records what ntfy received."""
+
+    def __init__(self):
+        self.messages = []
+
+    def handler(self, request):
+        assert str(request.url) == "https://ntfy.sh/"
+        self.messages.append(json.loads(request.content))
+        return httpx.Response(200, json={"id": "x"})
+
+
+def oncall_for(store, clock, **settings):
+    monitor = Monitor(store, Settings(**settings))
+    phone = Phone()
+    oncall = monitor.oncall
+    oncall.started_at = clock[0]
+    oncall.client = httpx.AsyncClient(transport=httpx.MockTransport(phone.handler))
+    diagnoses = []
+
+    async def fake_diagnose(store, monitor, incident, now=None):
+        diagnoses.append(incident)
+        return None, "no ANTHROPIC_API_KEY on the server"
+
+    oncall.diagnose = fake_diagnose
+    return monitor, oncall, phone, diagnoses
+
+
+async def settle(oncall):
+    await asyncio.gather(*oncall.tasks, return_exceptions=True)
+
+
+async def test_rate_limited_linkedin_pages_repeats_and_recovers(store, clock):
+    search(store)
+    monitor, oncall, phone, diagnoses = oncall_for(store, clock)
+    store.checks.record("linkedin", "ok", now=clock[0])
+    for minute in range(1, 10):
+        store.checks.record("linkedin", "rate_limited", status_code=429, error="HTTP 429",
+                            now=T0 + minute * 60)
+    clock[0] = T0 + 9 * 60
+    await oncall.tick()
+    assert phone.messages == []  # Not yet 10 minutes.
+
+    clock[0] = T0 + 10 * 60
+    await oncall.tick()
+    await settle(oncall)
+    assert len(phone.messages) == 1
+    page = phone.messages[0]
+    assert page["priority"] == 5
+    assert page["topic"] == oncall.topic() and page["topic"].startswith("jobwatcher-")
+    assert page["title"] == "LinkedIn: no successful scan"
+    assert "HTTP 429" in page["message"]
+    assert len(diagnoses) == 1  # One diagnosis per incident.
+
+    clock[0] += 60
+    await oncall.tick()
+    assert len(phone.messages) == 1  # No repeat before 5 minutes.
+    clock[0] += 240
+    await oncall.tick()
+    assert len(phone.messages) == 2
+    assert phone.messages[1]["title"].startswith("Still down")
+    assert phone.messages[1]["priority"] == 5
+    assert len(diagnoses) == 1
+
+    store.checks.record("linkedin", "ok", now=clock[0])
+    clock[0] += 60
+    await oncall.tick()
+    assert phone.messages[-1]["priority"] == 2
+    assert phone.messages[-1]["title"].startswith("Back to normal")
+    assert oncall.incidents() == {}
+    kinds = [event["kind"] for event in store.monitor_events()]
+    assert kinds[:2] == ["page_resolved", "page_opened"]
+    await oncall.close()
+
+
+async def test_idle_source_and_other_sources_do_not_page(store, clock):
+    search(store)
+    search(store, "wttj")
+    monitor, oncall, phone, _ = oncall_for(store, clock)
+    store.checks.record("linkedin", "ok", now=T0)
+    # Welcome to the Jungle is not one of the big three.
+    store.checks.record("wttj", "error", error="boom", now=T0 + 60)
+    clock[0] = T0 + 9 * 60
+    store.checks.record("wttj", "error", error="boom", now=clock[0])
+    clock[0] = T0 + 11 * 60
+    # LinkedIn was not tried since its last success: idle by schedule, not down.
+    store.checks.record("wttj", "ok", now=clock[0])
+    await oncall.tick()
+    assert phone.messages == []
+    await oncall.close()
+
+
+async def test_scanner_stop_pages_and_restarts_workers(store, clock):
+    search(store)
+    monitor, oncall, phone, _ = oncall_for(store, clock)
+    restarted = []
+    monitor.restart_source_worker = lambda source: restarted.append(source) or True
+    monitor.source_tasks = {"linkedin": SimpleNamespace(done=lambda: False)}
+    clock[0] = T0 + 10 * 60
+    await oncall.tick()
+    await settle(oncall)
+    assert phone.messages[0]["title"] == "Scanner stopped: no board checked"
+    assert restarted == ["linkedin"]
+    events = store.monitor_events()
+    assert "restarted 1 source workers" in events[0]["detail"]
+    await oncall.close()
+
+
+async def test_dead_worker_is_restarted_for_real(store, clock):
+    monitor = Monitor(store, Settings(health_alerts=False))
+    monitor.client = httpx.AsyncClient()
+    monitor.running = True
+
+    async def dead():
+        return None
+
+    task = asyncio.create_task(dead())
+    await task
+    monitor.source_tasks = {"linkedin": task}
+    monitor.tasks = [task]
+    assert monitor.restart_source_worker("linkedin")
+    assert not monitor.source_tasks["linkedin"].done()
+    assert monitor.tasks == [monitor.source_tasks["linkedin"]]
+    monitor.running = False
+    monitor.source_tasks["linkedin"].cancel()
+    await asyncio.gather(*monitor.tasks, return_exceptions=True)
+    await monitor.client.aclose()
+
+
+async def test_stuck_jobteaser_browser_is_restarted(store, clock, monkeypatch):
+    item = search(store, "jobteaser")
+    monitor, oncall, phone, _ = oncall_for(store, clock)
+    calls = []
+
+    async def restart_browser():
+        calls.append(True)
+        return "restarted the JobTeaser browser"
+
+    monkeypatch.setattr("app.jobteaser_browser.restart_browser", restart_browser)
+    store.db.execute(
+        "UPDATE search_sources SET failures=3,next_check=? WHERE search_id=?",
+        (T0 + 3600, item["id"]),
+    )
+    store.db.commit()
+    store.checks.record(
+        "jobteaser", "error",
+        error="JobTeaser page did not load search results in time; check the browser",
+        now=T0 + 300,
+    )
+    clock[0] = T0 + 600
+    await oncall.tick()
+    await settle(oncall)
+    assert calls == [True]
+    next_check = store.db.execute(
+        "SELECT next_check FROM search_sources WHERE search_id=?", (item["id"],)
+    ).fetchone()[0]
+    assert next_check <= clock[0] + 60
+    assert "Self-healing: restarted the JobTeaser browser" in phone.messages[0]["message"]
+    await oncall.close()
+
+
+async def test_jobteaser_challenge_is_never_touched(store, clock, monkeypatch):
+    search(store, "jobteaser")
+    monitor, oncall, phone, _ = oncall_for(store, clock)
+
+    async def restart_browser():
+        raise AssertionError("must not restart on a challenge")
+
+    monkeypatch.setattr("app.jobteaser_browser.restart_browser", restart_browser)
+    store.checks.record("jobteaser", "blocked", error="JobTeaser security challenge",
+                        now=T0 + 300)
+    clock[0] = T0 + 600
+    await oncall.tick()
+    await settle(oncall)
+    assert phone.messages[0]["title"] == "JobTeaser: no successful scan"
+    await oncall.close()
+
+
+async def test_paging_off_sends_nothing(store, clock):
+    search(store)
+    monitor, oncall, phone, _ = oncall_for(store, clock, paging=False)
+    clock[0] = T0 + 3600
+    await oncall.tick()
+    assert phone.messages == [] and oncall.incidents() == {}
+    await oncall.close()
+
+
+async def test_diagnosis_is_sent_as_second_message(store, clock):
+    search(store)
+    monitor, oncall, phone, _ = oncall_for(store, clock)
+
+    async def answer(store, monitor, incident, now=None):
+        return "Cause: LinkedIn rate limit.\nConfidence: high", None
+
+    oncall.diagnose = answer
+    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 60)
+    clock[0] = T0 + 600
+    await oncall.tick()
+    await settle(oncall)
+    assert [m["title"] for m in phone.messages] == [
+        "LinkedIn: no successful scan", "Diagnosis: LinkedIn: no successful scan",
+    ]
+    assert phone.messages[1]["priority"] == 3
+    assert store.monitor_events()[0]["kind"] == "diagnosis"
+    await oncall.close()
+
+
+# --- Claude diagnosis --------------------------------------------------------------
+
+
+class FakeMessages:
+    def __init__(self, outcome):
+        self.outcome, self.calls = outcome, []
+
+    async def create(self, **kwargs):
+        self.calls.append(kwargs)
+        if isinstance(self.outcome, Exception):
+            raise self.outcome
+        return self.outcome
+
+
+class FakeClient:
+    def __init__(self, outcome):
+        self.messages = FakeMessages(outcome)
+        self.closed = False
+
+    async def close(self):
+        self.closed = True
+
+
+def reply(text, stop_reason="end_turn"):
+    return SimpleNamespace(
+        stop_reason=stop_reason,
+        content=[SimpleNamespace(type="thinking", thinking=""),
+                 SimpleNamespace(type="text", text=text)],
+    )
+
+
+def incident():
+    return {"title": "LinkedIn: no successful scan", "source": "linkedin",
+            "since": T0, "error": "HTTP 429 rate_limited", "healed": ""}
+
+
+async def test_no_key_means_no_call(store, clock):
+    monitor = Monitor(store, Settings())
+    client = FakeClient(reply("x"))
+    text, reason = await diagnosis.diagnose(store, monitor, incident(), T0, lambda: client)
+    assert text is None and "ANTHROPIC_API_KEY" in reason
+    assert client.messages.calls == []
+
+
+async def test_one_small_call_with_daily_cap(store, clock, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    monitor = Monitor(store, Settings(diagnosis_daily_cap=2))
+    for minute in range(400):  # More checks than the bundle may hold.
+        store.checks.record("linkedin", "rate_limited", status_code=429,
+                            error="Source access restricted " * 10, now=T0 - minute)
+    client = FakeClient(reply("Cause: rate limit."))
+    text, reason = await diagnosis.diagnose(store, monitor, incident(), T0, lambda: client)
+    assert (text, reason) == ("Cause: rate limit.", None)
+    call = client.messages.calls[0]
+    assert call["model"] == "claude-haiku-5-5"
+    assert call["max_tokens"] == diagnosis.MAX_OUTPUT_TOKENS
+    assert "cache_control" not in call and "tools" not in call
+    assert call["system"] == diagnosis.RUNBOOK
+    bundle = call["messages"][0]["content"]
+    assert len(bundle) <= diagnosis.MAX_BUNDLE_CHARS
+    assert "LAST" in bundle and "CHECKS OF linkedin" in bundle
+    assert "test-placeholder" not in bundle
+    assert client.closed
+
+    await diagnosis.diagnose(store, monitor, incident(), T0, lambda: client)
+    text, reason = await diagnosis.diagnose(store, monitor, incident(), T0, lambda: client)
+    assert text is None and "daily limit of 2" in reason
+    assert len(client.messages.calls) == 2
+
+
+async def test_api_errors_and_refusals_degrade_gracefully(store, clock, monkeypatch):
+    import anthropic
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    monitor = Monitor(store, Settings())
+    request = httpx2_request()
+    error = anthropic.BadRequestError(
+        "Your credit balance is too low", response=httpx2_response(request, 400), body=None
+    )
+    text, reason = await diagnosis.diagnose(
+        store, monitor, incident(), T0, lambda: FakeClient(error)
+    )
+    assert text is None and reason == "no Anthropic API credit left"
+    text, reason = await diagnosis.diagnose(
+        store, monitor, incident(), T0, lambda: FakeClient(reply("", "refusal"))
+    )
+    assert text is None and reason == "Claude declined to answer"
+    off = Monitor(store, Settings(diagnosis=False))
+    text, reason = await diagnosis.diagnose(store, off, incident(), T0, lambda: None)
+    assert text is None and "switched off" in reason
+
+
+def httpx2_request():
+    import httpx2
+
+    return httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+
+
+def httpx2_response(request, status):
+    import httpx2
+
+    return httpx2.Response(status, request=request)
+
+
+# --- API -----------------------------------------------------------------------------
+
+
+def login(client, username, password):
+    response = client.post("/api/auth/login", json={"username": username, "password": password})
+    assert response.status_code == 200, response.text
+    return {"Authorization": "Bearer " + response.json()["token"]}
+
+
+def test_oncall_api_is_admin_only_and_never_exposes_a_key(tmp_path, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    app = create_app(
+        Settings(database=str(tmp_path / "api.sqlite3"), access_token="admin-test-password"),
+        run_monitor=False,
+    )
+    with TestClient(app) as client:
+        admin = login(client, "admin", "admin-test-password")
+        client.post("/api/users", json={"username": "bob", "password": "bob-test-password"},
+                    headers=admin)
+        bob = login(client, "bob", "bob-test-password")
+        assert client.get("/api/admin/oncall", headers=bob).status_code == 403
+        assert client.post("/api/admin/oncall/test", headers=bob).status_code == 403
+        response = client.get("/api/admin/oncall", headers=admin)
+        assert response.status_code == 200
+        data = response.json()
+        assert data["topic"].startswith("jobwatcher-")
+        assert data["subscribe_url"] == "https://ntfy.sh/" + data["topic"]
+        assert data["diagnosis"]["key_configured"] is True
+        assert "test-placeholder" not in response.text
+
+        sent = []
+
+        async def fake_push(*args, **kwargs):
+            sent.append(args)
+            return True
+
+        app.state.monitor.oncall.push = fake_push
+        assert client.post("/api/admin/oncall/test", headers=admin).json()["ok"] is True
+        assert sent and sent[0][2] == 5

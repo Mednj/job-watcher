@@ -188,4 +188,8 @@ jobs:
         with:
           persist-credentials: false
       - name: Deploy and verify health
+        env:
+          # Only this step gets the key; compose passes it to the app container.
+          # Empty when the secret is not set: the app then pages without a diagnosis.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
         run: bash scripts/deploy.sh

@@ -613,6 +613,7 @@ document.addEventListener("click", async (event) => {
     if (button.dataset.page === "monitoring") {
       refreshMonitoring();
       refreshChecks();
+      refreshOncall();
     }
     if (button.dataset.page === "activity") refreshActivity();
     if (button.dataset.page === "delivery") loadTelegramSettings();
@@ -771,7 +772,7 @@ async function refreshMonitoring() {
       ? result.events
           .map((event) => {
             const badge = severityBadge[event.severity] || ["Info", "idle"];
-            return `<article class="job monitor-event"><div class="job-main"><h3>${esc(event.title)}</h3><p class="muted">${esc(event.detail)}</p></div><div class="job-right"><span class="badge ${badge[1]}">${badge[0]}</span><small>${esc(date(event.created_at))}</small></div></article>`;
+            return `<article class="job monitor-event"><div class="job-main"><h3>${esc(event.title)}</h3><p class="muted event-detail">${esc(event.detail)}</p></div><div class="job-right"><span class="badge ${badge[1]}">${badge[0]}</span><small>${esc(date(event.created_at))}</small></div></article>`;
           })
           .join("")
       : '<p class="muted">No events yet. Failures, recoveries and the daily summary will appear here.</p>';
@@ -779,9 +780,50 @@ async function refreshMonitoring() {
     toast(error.message, true);
   }
 }
+// Phone paging (ntfy) and Claude's diagnosis, administrators only.
+async function refreshOncall() {
+  try {
+    const o = await api("admin/oncall");
+    const d = o.diagnosis;
+    const diagnosisText = !d.switched_on
+      ? "switched off"
+      : !d.key_configured
+        ? "off: no API key on the server yet"
+        : `on (${esc(d.model)}), ${d.used_today} of ${d.daily_cap} used today`;
+    const open = o.open.length
+      ? `<p class="search-error">Paging now: ${o.open
+          .map((x) => `${esc(x.title)} since ${esc(date(x.since))} (${x.pages} pages)`)
+          .join(", ")}</p>`
+      : "";
+    $("oncall-status").innerHTML = `${open}<ul class="oncall-facts">
+      <li><strong>Paging:</strong> ${o.paging ? "on" : "off (PAGING=off)"}</li>
+      <li><strong>Subscribe in the ntfy app to:</strong> <code>${esc(o.topic)}</code>
+        (server ${esc(o.ntfy_url)}) · <a href="${esc(o.subscribe_url)}" target="_blank" rel="noopener">open</a>.
+        Keep this name private: anyone who knows it can read your pages.</li>
+      <li><strong>Claude diagnosis:</strong> ${diagnosisText}</li>
+      <li><strong>Self-healing:</strong> ${o.self_heal ? "on" : "off"} · <strong>Pushes today:</strong> ${o.pushes_today}</li>
+    </ul>`;
+    $("oncall-test").disabled = !o.paging;
+  } catch (error) {
+    $("oncall-status").textContent = error.message;
+  }
+}
+$("oncall-test").addEventListener("click", async () => {
+  $("oncall-test").disabled = true;
+  try {
+    const result = await api("admin/oncall/test", { method: "POST" });
+    toast(result.detail);
+    refreshOncall();
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    $("oncall-test").disabled = false;
+  }
+});
 $("monitoring-refresh").addEventListener("click", () => {
   refreshMonitoring();
   refreshChecks();
+  refreshOncall();
 });
 // Check history: every request to every board, for investigating outages.
 const BIG_THREE = ["linkedin", "jobteaser", "hellowork"];

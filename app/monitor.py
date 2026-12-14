@@ -10,6 +10,7 @@ from app.config import Settings
 from app.employer_catalog import EMPLOYERS
 from app.health import HealthReporter
 from app.models import SOURCES, SearchInput
+from app.oncall import OnCall
 from app.pacing import recovered, restricted
 from app.sources import SourceError, fetch_jobs
 from app.store import Store
@@ -39,6 +40,8 @@ class Monitor:
         self.running = False
         self.telegram_gate = {}
         self.health = HealthReporter(self)
+        self.oncall = OnCall(self)
+        self.source_tasks = {}
         self.sleep = asyncio.sleep
 
     async def start(self):
@@ -53,7 +56,10 @@ class Monitor:
         self.telegram_client = httpx.AsyncClient(timeout=self.settings.http_timeout)
         self.telegram = Telegram(self.settings, self.telegram_client)
         self.running = True
-        self.tasks = [asyncio.create_task(self.source_loop(source)) for source in SOURCES]
+        self.source_tasks = {
+            source: asyncio.create_task(self.source_loop(source)) for source in SOURCES
+        }
+        self.tasks = list(self.source_tasks.values())
         self.tasks.append(asyncio.create_task(self.delivery_loop()))
         if self.settings.telegram_buttons:
             # A separate client so button polling can never queue behind or delay alerts.
@@ -67,6 +73,7 @@ class Monitor:
         for task in self.tasks:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
+        await self.oncall.close()
         if self.client:
             await self.client.aclose()
         if self.telegram_client:
@@ -281,6 +288,19 @@ class Monitor:
             client or self.telegram_client,
         )
 
+    def restart_source_worker(self, source):
+        """Self-healing: replace a dead or stuck source worker. Returns True if done."""
+        if not self.running or source not in self.source_tasks:
+            return False
+        old = self.source_tasks[source]
+        if not old.done():
+            old.cancel()
+        new = asyncio.create_task(self.source_loop(source))
+        self.source_tasks[source] = new
+        self.tasks = [new if task is old else task for task in self.tasks]
+        logger.warning("Restarted source worker; source=%s", source)
+        return True
+
     async def health_loop(self):
         while True:
             await asyncio.sleep(60)
@@ -288,6 +308,10 @@ class Monitor:
                 await self.health.check()
             except Exception:
                 logger.error("Health check error")
+            try:
+                await self.oncall.tick()
+            except Exception:
+                logger.error("On-call paging error")
 
     async def deliver_one(self, job):
         start = time.perf_counter()
