@@ -44,6 +44,7 @@ def ui_server(tmp_path_factory):
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )
     url = f"http://127.0.0.1:{port}"
+    os.environ["UI_TEST_DB"] = env["JOB_WATCHER_DB"]
     try:
         with httpx.Client(timeout=1) as client:
             deadline = time.monotonic() + 15
@@ -1031,3 +1032,30 @@ def test_offer_search_ignores_browser_autofill_and_keeps_typed_text(page):
     ):
         page.locator("#job-query").press("Backspace")
         page.locator("#job-query").press("Backspace")
+
+
+def test_monitoring_check_history(page, ui_server):
+    import sqlite3
+
+    # Seed checks through the same database the server uses.
+    from app.checklog import CheckLog
+
+    path = os.environ.get("UI_TEST_DB")
+    if not path:
+        pytest.skip("UI_TEST_DB not exported by the server fixture")
+    log = CheckLog(sqlite3.connect(path))
+    now = time.time()
+    for minute in range(0, 180, 2):
+        outcome = "rate_limited" if 60 <= minute < 120 else "ok"
+        log.record("linkedin", outcome, status_code=429 if outcome != "ok" else None,
+                   fetched=10, new=1 if minute % 30 == 0 else 0, duration_ms=800,
+                   now=now - 3 * 3600 + minute * 60)
+    log.record("jobteaser", "ok", fetched=20, new=2, now=now - 60)
+    page.locator("#monitoring-nav").click()
+    page.locator('[data-checks-source="linkedin"]').wait_for()
+    page.locator('[data-checks-source="linkedin"]').click()
+    page.get_by_text("Periods without a successful scan").wait_for()
+    assert page.locator(".check-hour").count() >= 3
+    if os.getenv("UI_SCREENSHOT_DIR"):
+        page.screenshot(path=os.path.join(os.environ["UI_SCREENSHOT_DIR"], "checks.png"),
+                        full_page=True)

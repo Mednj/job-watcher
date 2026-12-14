@@ -600,6 +600,46 @@
             <button class="secondary" id="monitoring-refresh">Refresh</button>
           </div>
           <div id="monitoring-incidents"></div>
+          <div class="heading-row checks-heading">
+            <div>
+              <h2>Check history</h2>
+              <p class="muted">
+                Every request to every board: how many worked, how many were
+                refused ("too many requests" or blocked), and how long each board
+                went without a successful scan. Select a board for its log.
+              </p>
+            </div>
+            <label class="checks-window"
+              >Window
+              <select id="checks-hours">
+                <option value="6">6 h</option>
+                <option value="24" selected>24 h</option>
+                <option value="96">4 days</option>
+                <option value="336">14 days</option>
+              </select>
+            </label>
+          </div>
+          <div class="table-wrap">
+            <table class="performance" id="checks-table">
+              <thead>
+                <tr>
+                  <th scope="col">Board</th>
+                  <th scope="col">Checks</th>
+                  <th scope="col">Success</th>
+                  <th scope="col">429s</th>
+                  <th scope="col">Blocked</th>
+                  <th scope="col">Errors</th>
+                  <th scope="col">Avg between scans</th>
+                  <th scope="col">Longest without scan</th>
+                  <th scope="col">Down (gaps &gt; 10 min)</th>
+                  <th scope="col">New offers</th>
+                </tr>
+              </thead>
+              <tbody id="checks-rows"></tbody>
+            </table>
+          </div>
+          <div id="checks-detail"></div>
+          <h2>Events</h2>
           <div id="monitoring-events" class="jobs"></div>
         </section>
         <section class="page" id="page-activity">

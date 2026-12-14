@@ -610,7 +610,10 @@ document.addEventListener("click", async (event) => {
   if (button.dataset.page) {
     page(button.dataset.page);
     if (button.dataset.page === "users") refreshUsers();
-    if (button.dataset.page === "monitoring") refreshMonitoring();
+    if (button.dataset.page === "monitoring") {
+      refreshMonitoring();
+      refreshChecks();
+    }
     if (button.dataset.page === "activity") refreshActivity();
     if (button.dataset.page === "delivery") loadTelegramSettings();
     if (button.dataset.page === "performance") loadPerformance();
@@ -776,7 +779,82 @@ async function refreshMonitoring() {
     toast(error.message, true);
   }
 }
-$("monitoring-refresh").addEventListener("click", refreshMonitoring);
+$("monitoring-refresh").addEventListener("click", () => {
+  refreshMonitoring();
+  refreshChecks();
+});
+// Check history: every request to every board, for investigating outages.
+const BIG_THREE = ["linkedin", "jobteaser", "hellowork"];
+let checksSource = null;
+const pct = (value) => (value == null ? "—" : `${Math.round(value * 1000) / 10}%`);
+const secs = (value) => (value == null ? "—" : duration(value * 1000));
+async function refreshChecks() {
+  try {
+    const hours = $("checks-hours").value;
+    const data = await api(`admin/source-checks?hours=${hours}`);
+    const rows = [...data.sources].sort(
+      (a, b) =>
+        (BIG_THREE.includes(b.source) - BIG_THREE.includes(a.source)) ||
+        b.down_seconds - a.down_seconds,
+    );
+    $("checks-rows").innerHTML = rows.length
+      ? rows
+          .map((r) => {
+            const bad = r.down_seconds > 0 || r.success_rate < 0.9;
+            return `<tr class="checks-row${r.source === checksSource ? " selected" : ""}" data-checks-source="${esc(r.source)}" tabindex="0"><th scope="row">${BIG_THREE.includes(r.source) ? "★ " : ""}${esc(sourceName(r.source))}</th><td>${r.checks}</td><td><span class="badge ${bad ? "warning" : ""}">${pct(r.success_rate)}</span></td><td>${r.rate_limited || "—"}</td><td>${r.blocked || "—"}</td><td>${r.error || "—"}</td><td>${secs(r.avg_seconds_between_ok)}</td><td>${secs(r.max_seconds_without_ok)}</td><td>${r.down_seconds ? secs(r.down_seconds) : "—"}</td><td>${r.new}</td></tr>`;
+          })
+          .join("")
+      : '<tr><td colspan="10" class="muted">No checks recorded yet. They appear as soon as the scanner runs.</td></tr>';
+    if (checksSource) await showChecks(checksSource);
+  } catch (error) {
+    toast(error.message, true);
+  }
+}
+async function showChecks(source) {
+  checksSource = source;
+  const hours = Math.max(96, Number($("checks-hours").value));
+  const data = await api(`admin/source-checks/${encodeURIComponent(source)}?hours=${hours}&limit=60`);
+  const s = data.summary;
+  const outages = s?.outages?.length
+    ? `<ul>${s.outages
+        .map(
+          (o) =>
+            `<li>${esc(date(o.from))} → ${o.ongoing ? "<strong>still down</strong>" : esc(date(o.to))}: ${secs(o.seconds)} without a successful scan</li>`,
+        )
+        .join("")}</ul>`
+    : '<p class="muted">No gap over 10 minutes in this window.</p>';
+  const errors = s?.top_errors?.length
+    ? `<ul>${s.top_errors.map(([e, n]) => `<li>${n} × ${esc(e)}</li>`).join("")}</ul>`
+    : "";
+  const hourly = data.hourly
+    .slice(-96)
+    .map((h) => {
+      const total = h.ok + h.rate_limited + h.blocked + h.error;
+      const share = total ? h.ok / total : 0;
+      const tone = !total ? "idle" : share >= 0.9 ? "ok" : share > 0 ? "partial" : "down";
+      return `<span class="check-hour ${tone}" title="${esc(date(h.hour))}: ${h.ok}/${total} ok, ${h.rate_limited} × 429, ${h.blocked} blocked, ${h.error} errors, ${h.new} new"></span>`;
+    })
+    .join("");
+  const log = data.checks
+    .map(
+      (c) =>
+        `<tr><td>${esc(date(c.at))}</td><td>${c.search_id ?? "—"}${c.page > 1 ? ` <small>p${c.page}</small>` : ""}</td><td><span class="badge ${c.outcome === "ok" ? "" : "warning"}">${esc(c.outcome.replace("_", " "))}</span></td><td>${c.status_code ?? "—"}</td><td>${c.duration_ms == null ? "—" : duration(c.duration_ms)}</td><td>${c.fetched ?? "—"}</td><td>${c.new ?? "—"}</td><td class="muted">${esc(c.error || "")}</td></tr>`,
+    )
+    .join("");
+  $("checks-detail").innerHTML = `<article class="checks-detail"><h3>${esc(sourceName(source))}: last ${hours / 24} days</h3><div class="check-hours" aria-label="One square per hour, oldest first">${hourly || '<span class="muted">No hourly data yet.</span>'}</div><h4>Periods without a successful scan</h4>${outages}${errors ? `<h4>Most frequent errors</h4>${errors}` : ""}<h4>Latest checks</h4><div class="table-wrap"><table class="performance"><thead><tr><th>When</th><th>Search</th><th>Result</th><th>HTTP</th><th>Took</th><th>Offers</th><th>New</th><th>Error</th></tr></thead><tbody>${log || '<tr><td colspan="8" class="muted">None yet.</td></tr>'}</tbody></table></div></article>`;
+  document.querySelectorAll(".checks-row").forEach((row) => {
+    row.classList.toggle("selected", row.dataset.checksSource === source);
+  });
+}
+$("checks-hours").addEventListener("change", refreshChecks);
+document.addEventListener("click", (event) => {
+  const row = event.target.closest("[data-checks-source]");
+  if (row) showChecks(row.dataset.checksSource).catch((e) => toast(e.message, true));
+});
+document.addEventListener("keydown", (event) => {
+  const row = event.target.closest?.("[data-checks-source]");
+  if (row && event.key === "Enter") showChecks(row.dataset.checksSource).catch((e) => toast(e.message, true));
+});
 // Account usage for administrators: who signs in, what they search, what they open.
 const activityLabels = {
   login: "Signed in",

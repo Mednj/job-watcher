@@ -923,3 +923,17 @@ pre {
 .section-title { margin: 34px 0 14px; font-size: 18px; }
 .mcp-bars { margin: 16px 0 18px; }
 .connections-empty { grid-column: 1 / -1; font-size: 12px; margin: 4px 0; }
+/* Monitoring > Check history */
+.checks-heading { margin-top: 28px; align-items: flex-end; }
+.checks-heading h2 { margin: 0 0 4px; font-size: 18px; }
+.checks-window { display: flex; gap: 8px; align-items: center; font-size: 13px; }
+.checks-row { cursor: pointer; }
+.checks-row.selected th, .checks-row.selected td { background: color-mix(in srgb, var(--accent, #6d8cff) 12%, transparent); }
+.checks-detail { margin: 18px 0 28px; }
+.checks-detail h4 { margin: 18px 0 6px; font-size: 13px; }
+.checks-detail ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.8; }
+.check-hours { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 8px; }
+.check-hour { width: 9px; height: 18px; border-radius: 2px; background: var(--line, #8884); }
+.check-hour.ok { background: #2fa36b; }
+.check-hour.partial { background: #e0a030; }
+.check-hour.down { background: #d9534f; }
