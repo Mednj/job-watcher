@@ -11,6 +11,9 @@ services:
       APP_ACCESS_TOKEN: ${APP_ACCESS_TOKEN:?Set APP_ACCESS_TOKEN in .env before using Docker}
       JOB_WATCHER_DB: /app/data/jobs.sqlite3
       JOBTEASER_CDP_ENDPOINT: http://127.0.0.1:9223
+      # Public origin for the remote MCP endpoint and its OAuth issuer; empty keeps the
+      # app's APP_PUBLIC_ORIGIN (and with neither, /mcp is disabled).
+      MCP_PUBLIC_URL: ${MCP_PUBLIC_URL:-}
     volumes:
       - ${JOB_WATCHER_DATA_DIR:-./data}:/app/data
   jobteaser-browser:

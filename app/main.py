@@ -102,6 +102,8 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         auth_attempts[key] = recent
         return True
 
+    remote_mcp = None
+
     @asynccontextmanager
     async def lifespan(app):
         app.state.store = Store(
@@ -114,10 +116,16 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         if run_monitor:
             await app.state.monitor.start()
         try:
-            yield
+            if remote_mcp is None:
+                yield
+            else:
+                async with remote_mcp.lifespan():
+                    yield
         finally:
             if run_monitor:
                 await app.state.monitor.stop()
+            if remote_mcp is not None:
+                remote_mcp.store.close()
             app.state.store.close()
 
     app = FastAPI(title="Job Watcher", version="0.1.0", lifespan=lifespan)
@@ -542,7 +550,32 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         request.app.state.monitor.wake_delivery.set()
         return {"ok": True}
 
+    if settings.mcp_public_url:
+        remote_mcp = _mount_remote_mcp(app, settings)
     return app
+
+
+def _mount_remote_mcp(app, settings):
+    """Serve the Job Watcher MCP server at /mcp for remote AI agents (e.g. Claude).
+
+    The MCP package (github.com/Mednj/mcp-integration-for-job-application) provides
+    the tools, the OAuth 2.1 endpoints and the sign-in page. Sign-in checks credentials
+    with this app's /api/auth/login, and tools read this app's REST API in-process as
+    the signed-in user, so the MCP layer needs no access to the database or internals.
+    Mounted last: every route defined above keeps priority.
+    """
+    import httpx
+    from job_watcher_mcp.remote import build_remote_app
+
+    remote = build_remote_app(
+        settings.mcp_public_url,
+        str(Path(settings.database).parent / "mcp-auth.sqlite3"),
+        transport_factory=lambda: httpx.ASGITransport(app=app),
+        timezone=settings.timezone,
+    )
+    app.mount("/", remote.app)
+    logger.info("Remote MCP endpoint enabled at %s/mcp", settings.mcp_public_url)
+    return remote
 
 
 app = create_app()

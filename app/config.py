@@ -21,6 +21,9 @@ class Settings:
     failure_alert_seconds: float = 600
     daily_report_hour: int = 9
     timezone: str = "Europe/Paris"
+    # Remote MCP endpoint (/mcp) for AI agents such as Claude, with OAuth sign-in by
+    # Job Watcher account. Enabled when a public HTTPS origin is known.
+    mcp_public_url: str = ""
 
     @property
     def telegram_configured(self) -> bool:
@@ -47,4 +50,10 @@ class Settings:
             ),
             daily_report_hour=int(os.getenv("DAILY_REPORT_HOUR", "9")) % 24,
             timezone=os.getenv("DAILY_REPORT_TIMEZONE", "Europe/Paris").strip() or "Europe/Paris",
+            mcp_public_url=""
+            if os.getenv("MCP_REMOTE", "on").strip().lower() in ("0", "off", "false", "no")
+            else (
+                os.getenv("MCP_PUBLIC_URL", "").strip()
+                or os.getenv("APP_PUBLIC_ORIGIN", "").strip()
+            ).rstrip("/"),
         )
