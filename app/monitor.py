@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import httpx
 
+from app.checklog import classify
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
 from app.health import HealthReporter
@@ -83,8 +84,11 @@ class Monitor:
             # (first scan, or the first after this upgrade) there is nothing to reach.
             has_baseline = self.store.has_seen(search["id"], config.source)
             jobs = await self.fetcher(self.client, config)
-            new = self.store.record_scan(
-                search["id"], config, jobs, (time.perf_counter() - start) * 1000
+            elapsed = (time.perf_counter() - start) * 1000
+            new = self.store.record_scan(search["id"], config, jobs, elapsed)
+            self.store.checks.record(
+                config.source, "ok", search_id=search["id"], duration_ms=elapsed,
+                fetched=len(jobs), new=new,
             )
             if new:
                 self.wake_delivery.set()
@@ -102,6 +106,11 @@ class Monitor:
                 gap, successes = recovered(pacing["gap_seconds"], pacing["successes"], minimum)
                 self.store.save_source_pacing(config.source, gap, successes, 0)
         except SourceError as exc:
+            self.store.checks.record(
+                config.source, classify(exc.status_code, str(exc)), search_id=search["id"],
+                status_code=exc.status_code, error=str(exc),
+                duration_ms=(time.perf_counter() - start) * 1000,
+            )
             current = self.store.search(search["id"])
             retry_after = exc.retry_after
             if config.source == "linkedin" and exc.status_code == 429:
@@ -121,8 +130,13 @@ class Monitor:
                 self.restrict_source(config.source, exc, delay)
             if exc.status_code != 429:
                 self.reset_recovery(config.source)
-        except Exception:
+        except Exception as exc:
             logger.error("Unexpected source error; search id=%s", search["id"])
+            self.store.checks.record(
+                config.source, "error", search_id=search["id"],
+                error=f"Unexpected {type(exc).__name__}",
+                duration_ms=(time.perf_counter() - start) * 1000,
+            )
             self.reset_recovery(config.source)
             current = self.store.search(search["id"])
             if (
@@ -189,6 +203,11 @@ class Monitor:
             try:
                 page = await self.fetcher(self.client, config, page.next_offset)
             except SourceError as exc:
+                self.store.checks.record(
+                    config.source, classify(exc.status_code, str(exc)), search_id=search["id"],
+                    page=pages + 1, status_code=exc.status_code, error=str(exc),
+                    duration_ms=(time.perf_counter() - start) * 1000,
+                )
                 if exc.retry_after:
                     self.restrict_source(config.source, exc, max(1, exc.retry_after))
                 logger.warning("Stopped reading further pages; source=%s", config.source)
@@ -202,8 +221,11 @@ class Monitor:
             seen_now |= raw_keys
             pages += 1
             reached = self.store.seen_any(search["id"], config.source, raw_keys)
-            found = self.store.record_scan(
-                search["id"], config, page, (time.perf_counter() - start) * 1000
+            elapsed = (time.perf_counter() - start) * 1000
+            found = self.store.record_scan(search["id"], config, page, elapsed)
+            self.store.checks.record(
+                config.source, "ok", search_id=search["id"], page=pages,
+                duration_ms=elapsed, fetched=len(page), new=found,
             )
             if found:
                 new += found

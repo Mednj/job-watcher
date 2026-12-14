@@ -391,6 +391,35 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             "last_id": max((event["id"] for event in events), default=after),
         }
 
+    @app.get("/api/admin/source-checks")
+    async def source_checks(request: Request, hours: int = Query(default=24, ge=1, le=24 * 7)):
+        """Per-source check history: success rate, 429s, blocked time, gaps between scans."""
+        if request.state.user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        return request.app.state.store.checks.summary(hours)
+
+    @app.get("/api/admin/source-checks/{source}")
+    async def source_check_detail(
+        request: Request,
+        source: str,
+        hours: int = Query(default=96, ge=1, le=24 * 180),
+        limit: int = Query(default=200, ge=1, le=2000),
+        before: float | None = Query(default=None, ge=0),
+    ):
+        """One source: summary, hourly totals and the latest individual checks."""
+        if request.state.user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        if source not in SOURCES:
+            raise HTTPException(404, "Unknown source")
+        checks = request.app.state.store.checks
+        summary = checks.summary(min(hours, 24 * 7), sources=[source])["sources"]
+        return {
+            "source": source,
+            "summary": summary[0] if summary else None,
+            "hourly": checks.hourly(source, hours),
+            "checks": checks.recent(source, limit, before),
+        }
+
     @app.get("/api/mcp")
     async def mcp_info(request: Request):
         """How to connect an AI assistant over MCP, and who has used it."""
