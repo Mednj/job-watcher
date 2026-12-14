@@ -12,6 +12,9 @@ class Settings:
     access_token: str = ""
     public_origin: str = ""
     source_gap: float = 15
+    # Slower floors for sources that answer HTTP 429 at the default pace.
+    linkedin_gap: float = 20
+    workday_gap: float = 30
     http_timeout: float = 20
     # Extra result pages read when a scan finds only unseen listings (e.g. after downtime).
     max_pages: int = 5
@@ -39,6 +42,8 @@ class Settings:
             access_token=os.getenv("APP_ACCESS_TOKEN", "").strip(),
             public_origin=os.getenv("APP_PUBLIC_ORIGIN", "").strip(),
             source_gap=max(15, float(os.getenv("SOURCE_REQUEST_GAP_SECONDS", "15"))),
+            linkedin_gap=max(15, float(os.getenv("LINKEDIN_REQUEST_GAP_SECONDS", "20"))),
+            workday_gap=max(15, float(os.getenv("WORKDAY_REQUEST_GAP_SECONDS", "30"))),
             http_timeout=max(5, float(os.getenv("HTTP_TIMEOUT_SECONDS", "20"))),
             max_pages=min(20, max(1, int(os.getenv("MAX_RESULT_PAGES", "5")))),
             health_alerts=os.getenv("HEALTH_ALERTS", "on").strip().lower()

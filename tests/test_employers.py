@@ -10,6 +10,15 @@ from app.models import SOURCES, SearchInput, Source
 from app.sources import SourceError, fetch_jobs
 
 
+@pytest.fixture(autouse=True)
+def clear_workday_facets():
+    from app.employers import WORKDAY_FACETS
+
+    WORKDAY_FACETS.clear()
+    yield
+    WORKDAY_FACETS.clear()
+
+
 def fixture(source, title="Stage Cloud", place="Paris, France"):
     board = EMPLOYERS[source]
     kind, host = board["kind"], board["host"]
@@ -274,3 +283,32 @@ def test_google_reads_hidden_french_location_and_rejects_unknown_markup():
     assert parse_html_board("google", fixture("google"))[0].location == "Paris, France"
     with pytest.raises(SourceError):
         parse_html_board("google", "<h1>Blocked</h1>")
+
+
+async def test_workday_remembers_the_france_facet_between_scans(monkeypatch):
+    async def no_wait(_):
+        pass
+
+    monkeypatch.setattr("app.employers.asyncio.sleep", no_wait)
+    calls = []
+
+    def handle(request):
+        calls.append(json.loads(request.content))
+        payload = fixture("pwc")
+        payload["facets"] = [
+            {
+                "descriptor": "Country",
+                "facetParameter": "locationCountry",
+                "values": [{"descriptor": "France", "id": "fr-id"}],
+            }
+        ]
+        return httpx.Response(200, json=payload)
+
+    search = SearchInput(name="Cloud", source="pwc", keywords="cloud")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:
+        await fetch_jobs(client, search)
+        assert len(calls) == 2
+        await fetch_jobs(client, search)
+    # The second scan sends one request, already filtered on France.
+    assert len(calls) == 3
+    assert calls[-1]["appliedFacets"] == {"locationCountry": ["fr-id"]}

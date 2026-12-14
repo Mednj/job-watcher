@@ -46,7 +46,7 @@ async def test_rate_limit_is_shared_persistent_and_manual_check_cannot_bypass(st
 
     monitor = Monitor(store, Settings(), fetcher=rate_limited)
     await monitor.scan(first)
-    assert monitor.source_status("linkedin")["gap_seconds"] == 30
+    assert monitor.source_status("linkedin")["gap_seconds"] == 40
     assert monitor.source_status("linkedin")["cooldown_until"] == clock[0] + 600
     assert monitor.source_status("linkedin")["pacing_status"] == "cooling_down"
     assert monitor.source_status("hellowork")["gap_seconds"] == 15
@@ -81,7 +81,7 @@ async def test_repeated_limits_cap_gap_and_recovery_requires_consecutive_success
         raise SourceError("Rate limited", 300, status_code=429)
 
     monitor = Monitor(store, Settings(), fetcher=rate_limited)
-    for expected in (30, 60, 120, 120):
+    for expected in (40, 80, 120, 120):
         await monitor.scan(search)
         assert monitor.source_status("linkedin")["gap_seconds"] == expected
         clock[0] = monitor.source_status("linkedin")["next_request"]
@@ -111,7 +111,7 @@ async def test_repeated_limits_cap_gap_and_recovery_requires_consecutive_success
     for _ in range(80):
         clock[0] = monitor.source_status("linkedin")["next_request"]
         await monitor.scan(search)
-    assert monitor.source_status("linkedin")["gap_seconds"] == 15
+    assert monitor.source_status("linkedin")["gap_seconds"] == 20
     assert monitor.source_status("linkedin")["pacing_status"] == "normal"
 
 
@@ -202,3 +202,40 @@ def test_status_exposes_pacing_without_other_accounts_searches(tmp_path, clock):
         assert pacing["pacing_status"] == "cooling_down"
         assert pacing["next_request"] == clock[0] + 900
         assert pacing["gap_seconds"] == 60
+
+
+async def test_career_sites_slow_down_after_429_and_recover(store, clock):
+    search = add_search(store, "pwc")
+    other = add_search(store, "amazon")
+
+    async def rate_limited(client, config):
+        raise SourceError("PwC access restricted (HTTP 429)", 300, status_code=429)
+
+    monitor = Monitor(store, Settings(), fetcher=rate_limited)
+    # Workday boards start slower than the shared 15 s gap.
+    assert monitor.source_status("pwc")["gap_seconds"] == 30
+    assert monitor.source_status("amazon")["gap_seconds"] == 15
+    await monitor.scan(search)
+    assert monitor.source_status("pwc")["gap_seconds"] == 60
+    assert monitor.source_status("pwc")["pacing_status"] == "cooling_down"
+    assert monitor.source_status("amazon")["gap_seconds"] == 15
+
+    async def success(client, config):
+        return []
+
+    monitor.fetcher = success
+    clock[0] = monitor.source_status("pwc")["next_request"]
+    for _ in range(8):
+        await monitor.scan(search)
+        clock[0] = monitor.source_status("pwc")["next_request"]
+    assert monitor.source_status("pwc")["gap_seconds"] == 45
+    for _ in range(40):
+        await monitor.scan(search)
+        clock[0] = monitor.source_status("pwc")["next_request"]
+    assert monitor.source_status("pwc")["gap_seconds"] == 30
+    assert monitor.source_status("pwc")["pacing_status"] == "normal"
+    await monitor.scan(other)
+    # A healthy source never gets a pacing row.
+    assert store.db.execute(
+        "SELECT COUNT(*) FROM source_pacing WHERE source='amazon'"
+    ).fetchone()[0] == 0

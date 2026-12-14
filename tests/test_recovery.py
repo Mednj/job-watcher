@@ -111,7 +111,7 @@ async def test_catch_up_reads_pages_until_already_seen_offers(store, clock):
     keys = {row["key"] for row in store.jobs(limit=500)}
     assert {f"linkedin:{n}" for n in range(61, 86)} <= keys
     # Extra pages wait for the normal source gap.
-    assert monitor.waits == [Settings().source_gap] * 2
+    assert monitor.waits == [Settings().linkedin_gap] * 2
 
 
 async def test_catch_up_is_capped(store, clock):
