@@ -10,6 +10,7 @@ const FR = {
   "Telegram delivery": "Alertes Telegram",
   "Accounts": "Comptes",
   "Monitoring": "Supervision",
+  "User activity": "Activité des comptes",
   "Blocked recruiters": "Recruteurs bloqués",
   "YOUR PERSONAL WATCHER": "VOTRE VEILLE PERSONNELLE",
   "Find it early.": "Trouvez-la en premier.",
