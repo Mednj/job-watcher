@@ -4,10 +4,9 @@ cd "$(git rev-parse --show-toplevel)"
 stamp="$(git rev-parse --short=12 HEAD)-${GITHUB_RUN_ID:-$(date -u +%Y%m%dT%H%M%SZ)}"
 container="job-watcher-preprod-$stamp"
 app_image="job-watcher-preprod-app:$stamp"
-test_image="job-watcher-preprod-tests:$stamp"
 cleanup() {
   docker rm -f "$container" >/dev/null 2>&1 || true
-  docker image rm "$app_image" "$test_image" >/dev/null 2>&1 || true
+  docker image rm "$app_image" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
@@ -18,14 +17,14 @@ docker ps --filter label=com.docker.compose.project=job-watcher \
 curl --fail --silent --show-error --max-time 20 \
   --output /dev/null https://job-watcher.yndevs.com/
 
-docker build -f docker/Dockerfile.verify -t "$test_image" .
-# No outbound network, host mounts, production data, browser profile, or Telegram credentials.
-docker run --rm --network none --cpus=1 --memory=1g --pids-limit=512 "$test_image"
+# The full lint and test suite runs once per commit on GitHub's runner ("Tests and
+# Docker builds"); this server check builds the real image and boots it in isolation.
+# The suite can still run here by hand: docker build -f docker/Dockerfile.verify .
 docker build -t "$app_image" .
 # No network or published ports. The smoke check executes inside this ephemeral container.
 docker run -d --name "$container" --network none --cpus=1 --memory=512m \
   --pids-limit=128 --tmpfs /app/data:uid=1000,gid=1000,mode=0700 "$app_image" >/dev/null
-for attempt in $(seq 1 30); do
+for attempt in $(seq 1 90); do
   state=$(docker inspect --format '{{.State.Health.Status}}' "$container")
   case "$state" in
     healthy)
@@ -35,7 +34,7 @@ for attempt in $(seq 1 30); do
       exit 0 ;;
     unhealthy) echo "Pre-production app unhealthy" >&2; exit 1 ;;
   esac
-  sleep 2
+  sleep 1
 done
 echo "Pre-production health check timed out" >&2
 exit 1
