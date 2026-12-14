@@ -3,6 +3,7 @@
 import asyncio
 import json
 import re
+import time
 import xml.etree.ElementTree as ET
 from datetime import datetime
 from email.utils import parsedate_to_datetime
@@ -16,6 +17,10 @@ from app.models import Job, normalize
 from app.sources import SourceError, restriction_delay
 
 LIMIT = 50
+# Workday's France facet id per board. Looking it up costs a second request on every
+# scan, which doubled the load that made Workday boards answer HTTP 429.
+WORKDAY_FACETS = {}
+WORKDAY_FACET_TTL = 6 * 3600
 
 
 def contract_label(title, label=""):
@@ -415,8 +420,11 @@ async def fetch_employer(client, search):
     elif kind == "siemens":
         # Keyword is a path component on the Avature board.
         board = {**board, "url": board["url"] + quote(keyword, safe="")}
+    cached = WORKDAY_FACETS.get(search.source) if kind == "workday" else None
+    if cached and cached[1] > time.time():
+        body["appliedFacets"] = cached[0]
     response = await request_board(client, board, params, body)
-    if kind == "workday":
+    if kind == "workday" and not (cached and cached[1] > time.time()):
         try:
             data = response.json()
             rows(data, "jobPostings")
@@ -436,6 +444,11 @@ async def fetch_employer(client, search):
                     await asyncio.sleep(2)
                     response = await request_board(client, board, params, body)
                 break
+            # Also remembered when the board has no France facet: one request per scan.
+            WORKDAY_FACETS[search.source] = (
+                dict(body["appliedFacets"]),
+                time.time() + WORKDAY_FACET_TTL,
+            )
         except (ValueError, KeyError, TypeError, AttributeError):
             raise SourceError(f"{board['name']} returned invalid country filters") from None
     try:

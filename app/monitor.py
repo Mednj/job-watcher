@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import httpx
 
 from app.config import Settings
+from app.employer_catalog import EMPLOYERS
 from app.health import HealthReporter
 from app.models import SOURCES, SearchInput
 from app.pacing import recovered, restricted
@@ -92,12 +93,13 @@ class Monitor:
             raw_keys = getattr(jobs, "raw_keys", None)
             if raw_keys is not None:
                 self.store.mark_seen(search["id"], config.source, raw_keys)
-            pacing = self.store.source_pacing(config.source, self.settings.source_gap)
+            minimum = self.min_gap(config.source)
+            pacing = self.store.source_pacing(config.source, minimum)
             # A restriction met on a further page keeps its cooldown and slower pacing.
-            if config.source == "linkedin" and pacing["cooldown_until"] <= time.time():
-                gap, successes = recovered(
-                    pacing["gap_seconds"], pacing["successes"], self.settings.source_gap
-                )
+            if pacing["cooldown_until"] <= time.time() and (
+                config.source == "linkedin" or pacing["gap_seconds"] > minimum
+            ):
+                gap, successes = recovered(pacing["gap_seconds"], pacing["successes"], minimum)
                 self.store.save_source_pacing(config.source, gap, successes, 0)
         except SourceError as exc:
             current = self.store.search(search["id"])
@@ -117,18 +119,11 @@ class Monitor:
             # A platform restriction applies to all searches on that source.
             if retry_after:
                 self.restrict_source(config.source, exc, delay)
-            if config.source == "linkedin" and exc.status_code != 429:
-                pacing = self.store.source_pacing(config.source, self.settings.source_gap)
-                self.store.save_source_pacing(
-                    config.source, pacing["gap_seconds"], 0, pacing["cooldown_until"]
-                )
+            if exc.status_code != 429:
+                self.reset_recovery(config.source)
         except Exception:
             logger.error("Unexpected source error; search id=%s", search["id"])
-            if config.source == "linkedin":
-                pacing = self.store.source_pacing(config.source, self.settings.source_gap)
-                self.store.save_source_pacing(
-                    config.source, pacing["gap_seconds"], 0, pacing["cooldown_until"]
-                )
+            self.reset_recovery(config.source)
             current = self.store.search(search["id"])
             if (
                 current
@@ -150,12 +145,31 @@ class Monitor:
                 ),
             )
 
+    def min_gap(self, source):
+        """Normal pace of a source: the shared gap, or a slower floor where needed."""
+        if source == "linkedin":
+            return max(self.settings.source_gap, self.settings.linkedin_gap)
+        if EMPLOYERS.get(source, {}).get("kind") == "workday":
+            return max(self.settings.source_gap, self.settings.workday_gap)
+        return self.settings.source_gap
+
+    def reset_recovery(self, source):
+        """Any failure restarts the count of consecutive successes needed to speed up."""
+        minimum = self.min_gap(source)
+        pacing = self.store.source_pacing(source, minimum)
+        if source == "linkedin" or pacing["gap_seconds"] > minimum:
+            self.store.save_source_pacing(
+                source, pacing["gap_seconds"], 0, pacing["cooldown_until"]
+            )
+
     def restrict_source(self, source, exc, delay):
         ready = max(self.store.source_ready_at(source), time.time() + delay)
         self.store.set_source_ready(source, ready)
-        if source == "linkedin" and exc.status_code == 429:
-            pacing = self.store.source_pacing(source, self.settings.source_gap)
-            gap = restricted(pacing["gap_seconds"], self.settings.source_gap)
+        if exc.status_code == 429:
+            # Every source, not only LinkedIn, slows down after "too many requests".
+            minimum = self.min_gap(source)
+            pacing = self.store.source_pacing(source, minimum)
+            gap = restricted(pacing["gap_seconds"], minimum)
             self.store.save_source_pacing(source, gap, 0, ready)
 
     async def read_more_pages(self, search, config, page):
@@ -203,11 +217,8 @@ class Monitor:
         return new
 
     def source_status(self, source):
-        pacing = (
-            self.store.source_pacing(source, self.settings.source_gap)
-            if source == "linkedin"
-            else {"gap_seconds": self.settings.source_gap, "cooldown_until": 0}
-        )
+        minimum = self.min_gap(source)
+        pacing = self.store.source_pacing(source, minimum)
         cooldown = pacing["cooldown_until"]
         return {
             "source": source,
@@ -216,7 +227,7 @@ class Monitor:
             "cooldown_until": cooldown,
             "pacing_status": (
                 "cooling_down" if cooldown > time.time()
-                else "recovering" if pacing["gap_seconds"] > self.settings.source_gap
+                else "recovering" if pacing["gap_seconds"] > minimum
                 else "normal"
             ),
         }
