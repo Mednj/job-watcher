@@ -894,3 +894,32 @@ pre {
   opacity: 0.6;
   filter: grayscale(0.4);
 }
+
+/* Sign-up, getting started guide and the AI assistant (MCP) page. */
+.auth-switch { margin: 18px 0 0; font-size: 12px; color: var(--muted); }
+.auth-switch .text-button { margin-left: 4px; }
+.signup-benefits { margin: 4px 0 18px; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.9; }
+.guide-link { margin-top: 8px; font-size: 11px; padding: 0; }
+#guide-dialog { width: 600px; }
+#guide-dialog p, .guide-plan, .guide-tips { font-size: 13px; line-height: 1.7; }
+.guide-plan, .guide-tips { padding-left: 20px; }
+.guide-plan li, .guide-tips li { margin-bottom: 6px; }
+.guide-dots { display: flex; gap: 6px; list-style: none; padding: 0; margin: 4px 0 18px; }
+.guide-dots li { flex: 1; height: 4px; border-radius: 4px; background: var(--line-strong); }
+.guide-dots li.done { background: var(--mint, #7fe0b5); opacity: 0.6; }
+.guide-dots li.active { background: var(--mint, #7fe0b5); }
+.guide-step { min-height: 190px; }
+.guide-telegram input { display: block; width: 100%; margin: 6px 0 2px; }
+.guide-telegram .secondary, .guide-telegram .primary { margin: 4px 0; }
+.guide-chat { display: block; font-size: 12px; }
+.guide-actions { display: flex; align-items: center; gap: 10px; margin-top: 18px; }
+.guide-spacer { flex: 1; }
+.guide-summary { list-style: none; padding: 0; font-size: 13px; line-height: 2; }
+.guide-summary li { color: var(--muted); }
+.guide-summary li.done { color: var(--text); }
+.copy-row { display: flex; gap: 8px; margin-top: 6px; }
+.copy-row input { flex: 1; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+.mcp-prompts { padding-left: 18px; font-size: 12px; line-height: 2; color: var(--muted); }
+.section-title { margin: 34px 0 14px; font-size: 18px; }
+.mcp-bars { margin: 16px 0 18px; }
+.connections-empty { grid-column: 1 / -1; font-size: 12px; margin: 4px 0; }

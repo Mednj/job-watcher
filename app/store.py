@@ -190,6 +190,12 @@ class Store:
                     "VALUES ('admin',?,'admin',?,?,?)",
                     (hash_password(password), telegram_token, telegram_chat_id, time.time()),
                 )
+        if "email" not in {row[1] for row in self.db.execute("PRAGMA table_info(users)")}:
+            self.db.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+        self.db.execute(
+            "CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email COLLATE NOCASE) "
+            "WHERE email<>''"
+        )
         if "user_id" not in {row[1] for row in self.db.execute("PRAGMA table_info(searches)")}:
             self.db.execute("ALTER TABLE searches ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
         # Move legacy shared recruiter bans into the initial administrator's private list.
@@ -282,12 +288,25 @@ class Store:
         return token
 
     def authenticate(self, username, password):
+        # Accounts sign in with their username or, for self sign-ups, their email.
         row = self.db.execute(
-            "SELECT * FROM users WHERE username=? COLLATE NOCASE AND active=1", (username.strip(),)
+            "SELECT * FROM users WHERE (username=? COLLATE NOCASE OR "
+            "(email<>'' AND email=? COLLATE NOCASE)) AND active=1 ORDER BY id LIMIT 1",
+            (username.strip(), username.strip()),
         ).fetchone()
         if not row or not verify_password(password, row["password_hash"]):
             return None
         return dict(row)
+
+    def authenticate_identity_taken(self, identity):
+        """True when a username or email already signs in as this identity."""
+        return bool(
+            self.db.execute(
+                "SELECT 1 FROM users WHERE username=? COLLATE NOCASE OR "
+                "(email<>'' AND email=? COLLATE NOCASE)",
+                (identity, identity),
+            ).fetchone()
+        )
 
     def session_user(self, token):
         if not token:
@@ -312,17 +331,20 @@ class Store:
             {
                 "id": row["id"],
                 "username": row["username"],
+                "email": row["email"],
                 "role": row["role"],
                 "active": bool(row["active"]),
             }
-            for row in self.db.execute("SELECT id,username,role,active FROM users ORDER BY id")
+            for row in self.db.execute(
+                "SELECT id,username,email,role,active FROM users ORDER BY id"
+            )
         ]
 
-    def add_user(self, username, password):
+    def add_user(self, username, password, email=""):
         with self.db:
             cursor = self.db.execute(
-                "INSERT INTO users(username,password_hash,created_at) VALUES (?,?,?)",
-                (username.strip(), hash_password(password), time.time()),
+                "INSERT INTO users(username,password_hash,email,created_at) VALUES (?,?,?,?)",
+                (username.strip(), hash_password(password), email or "", time.time()),
             )
         return self.user(cursor.lastrowid)
 
@@ -455,6 +477,16 @@ class Store:
         "EXISTS (SELECT 1 FROM user_priority_companies p WHERE p.user_id=state.user_id "
         "AND p.normalized=normalize_company(json_extract(jobs.payload, '$.company')))"
     )
+
+    def company_counts(self):
+        """Every company seen in an offer, with how many offers mention it."""
+        return [
+            (row[0], row[1])
+            for row in self.db.execute(
+                "SELECT trim(json_extract(payload,'$.company')) AS company, count(*) "
+                "FROM jobs WHERE company IS NOT NULL AND company<>'' GROUP BY company"
+            )
+        ]
 
     def priority_companies(self, user_id=1):
         return [
