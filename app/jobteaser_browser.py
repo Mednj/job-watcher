@@ -14,6 +14,7 @@ from app.models import Job, normalize
 from app.sources import SourceError
 
 LOCK = asyncio.Lock()
+CONNECT_RETRY_SECONDS = 30
 logger = logging.getLogger(__name__)
 
 
@@ -336,9 +337,11 @@ async def fetch_browser(search):
         except Error as error:
             logger.warning("JobTeaser browser %s failure: %s", stage, str(error)[:300])
             if stage == "connect":
+                # Usually the browser is still starting (every deploy restarts it, and it
+                # starts after the app). Retry soon instead of losing 5 minutes.
                 raise SourceError(
                     "JobTeaser browser not reachable; restart the dedicated browser service",
-                    300,
+                    CONNECT_RETRY_SECONDS,
                 ) from None
             timed_out = "timeout" in type(error).__name__.casefold() or (
                 "timeout" in str(error).casefold()
