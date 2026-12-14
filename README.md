@@ -12,18 +12,33 @@ job before another candidate or captures every listing on a site.
 
 **Live app:** [job-watcher.yndevs.com](https://job-watcher.yndevs.com/) (create an account from the sign-in screen).
 
-![Job Watcher dashboard](docs/images/dashboard.webp)
+![Job Watcher dashboard: opportunity radar in dark mode](docs/images/dashboard.webp)
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/images/opportunities.webp" alt="Opportunities view"/></td>
-    <td width="50%"><img src="docs/images/telegram.webp" alt="Telegram alerts"/></td>
+    <td width="50%"><img src="docs/images/dashboard-light.webp" alt="Opportunity radar in light mode"/></td>
+    <td width="50%"><img src="docs/images/source-performance.webp" alt="Source performance page"/></td>
   </tr>
   <tr>
-    <td align="center"><sub>Opportunities</sub></td>
-    <td align="center"><sub>Telegram alerts</sub></td>
+    <td align="center"><sub>Light mode</sub></td>
+    <td align="center"><sub>Source performance per job board</sub></td>
   </tr>
 </table>
+
+<table>
+  <tr>
+    <td width="33%"><img src="docs/images/mobile.webp" alt="Dashboard on a phone"/></td>
+    <td width="33%"><img src="docs/images/telegram.webp" alt="Telegram alerts with publication time, match and quick actions"/></td>
+    <td width="33%"><img src="docs/images/telegram-actions.webp" alt="Telegram alert marked as applied"/></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Mobile dashboard</sub></td>
+    <td align="center"><sub>Telegram alerts</sub></td>
+    <td align="center"><sub>Applied, Not relevant and Block company buttons</sub></td>
+  </tr>
+</table>
+
+<sub>Dashboard screenshots use demo data.</sub>
 
 ## Current capabilities
 
