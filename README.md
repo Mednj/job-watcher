@@ -61,11 +61,15 @@ public cloud.
 
 - **Data:** SQLite on the host (`jobs.sqlite3`; OAuth tokens for the MCP endpoint in
   `mcp-auth.sqlite3`), backed up and integrity-checked before every deployment.
-- **CI/CD:** GitHub Actions. Hosted runners test pull requests; a **self-hosted runner on
-  the server** runs the isolated pre-production verification and the production deploy.
-- **Promotion:** feature branch → `dev` → `test` → `pre-prod` → `main`, each step a pull
-  request. `pre-prod` builds and tests on the server with no network and no production
-  data; `main` deploys (backup, rollback images, `docker compose up`, health check).
+- **CI/CD:** GitHub Actions. Hosted runners lint and test (pytest in parallel, Playwright
+  UI tests); a **self-hosted runner on the server** builds and boots the real image in
+  isolation and runs the production deploy. A merge into `dev` is live in about 4 minutes.
+  Diagrams, tools and safety nets: [docs/CI_CD.md](docs/CI_CD.md).
+- **Promotion:** feature branch → `dev` → `test` → `pre-prod` → `main`. After the pull
+  request into `dev`, promotion is automatic once the tests and the server boot check pass;
+  `main` deploys (backup, rollback images, `docker compose up`, health check).
+
+[![CI/CD fast path](docs/images/ci-cd-fast-path.png)](docs/CI_CD.md)
 - **Alerts:** each user's own Telegram bot; service health goes to the admin
   Monitoring page.
 
@@ -142,7 +146,7 @@ python -m ruff check .
 Tests use synthetic listings and mocked source and Telegram responses; they do
 not send real alerts. Browser UI tests are opt-in; see the running guide.
 
-Changes pushed to `main` run CI, build the Docker images, and deploy to the
-configured home server. Deployment prerequisites and recovery steps are in
+A merge into `dev` is tested, promoted and deployed to the home server automatically
+([how it works](docs/CI_CD.md)). Deployment prerequisites and recovery steps are in
 [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
  
