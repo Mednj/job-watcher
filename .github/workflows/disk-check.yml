@@ -1,28 +1,28 @@
-name: Disk check (read-only, one-off)
+name: Disk cleanup (one-off, approved)
 on:
   push:
     branches: [ops/disk-check]
 permissions:
   contents: read
 jobs:
-  inspect:
+  cleanup:
     runs-on: [self-hosted, Linux, X64, job-watcher]
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
-      - name: Disk usage (read-only)
+      - name: Free disk space (images and build cache only; no volumes, no data)
         run: |
           set +e
-          echo "== Filesystems"; df -h -x tmpfs -x devtmpfs -x overlay
-          echo "== Inodes"; df -i / /var/lib/docker /opt 2>/dev/null
-          echo "== Docker summary"; docker system df
-          echo "== Images (largest first)"
-          docker image ls --format '{{.Size}}\t{{.Repository}}:{{.Tag}}\t{{.CreatedSince}}' | sort -h -r | head -40
-          echo "== Pre-prod leftovers"; docker image ls 'job-watcher-preprod-*' --format '{{.Repository}}:{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}'
-          echo "== Rollback images"; docker image ls 'job-watcher-rollback' --format '{{.Tag}}\t{{.Size}}\t{{.CreatedSince}}'
-          echo "== Containers"; docker ps -a --size --format '{{.Names}}\t{{.Status}}\t{{.Size}}'
-          echo "== Build cache"; docker buildx du 2>/dev/null | tail -5
-          echo "== Volumes"; docker system df -v 2>/dev/null | sed -n '/VOLUME NAME/,/^$/p'
-          echo "== Runner folders"; du -sh /opt/job-watcher-runner/_work /opt/job-watcher-runner/_diag 2>/dev/null
-          echo "== Largest under runner work"; du -sh /opt/job-watcher-runner/_work/* 2>/dev/null | sort -h -r | head
-          echo "== App data"; du -sh /var/lib/job-watcher/data /var/lib/job-watcher/data/backups 2>/dev/null
+          echo "== Before"; df -h /
+          echo "== 1. Leftover pre-production test image"
+          docker image rm job-watcher-preprod-tests:5100e838b6e2-48905257650
+          echo "== 2. Old rollback images (keeping the 2 newest deploys and the pre-tracking baseline)"
+          keep='^(20261212T170201Z|20261212T143017Z)-|pre-tracking-20261103$'
+          for tag in $(docker image ls job-watcher-rollback --format '{{.Tag}}'); do
+            if echo "$tag" | grep -Eq "$keep"; then echo "keep   $tag"; continue; fi
+            docker image rm "job-watcher-rollback:$tag" >/dev/null && echo "removed $tag" || echo "FAILED $tag"
+          done
+          echo "== 3. Build cache"; docker builder prune -f | tail -1
+          echo "== After"; df -h /; docker system df
+          echo "== Remaining rollback images"; docker image ls job-watcher-rollback --format '{{.Tag}}'
+          echo "== Containers"; docker ps --format '{{.Names}}\t{{.Status}}'
           exit 0
