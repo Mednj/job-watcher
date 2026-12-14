@@ -351,3 +351,12 @@ def test_recruiter_bans_filter_new_scans_and_queued_alerts(tmp_path):
     assert store.next_delivery()["key"] == job.key
     assert store.record_scan(search["id"], config.for_source("linkedin"), [second], 1) == 1
     store.close()
+
+
+def test_sign_in_is_not_rate_limited(tmp_path):
+    settings = Settings(database=str(tmp_path / "nolimit.sqlite3"), access_token="app-secret")
+    with TestClient(create_app(settings, run_monitor=False)) as client:
+        for _ in range(15):
+            wrong = client.post("/api/auth/login", json={"username": "admin", "password": "nope"})
+            assert wrong.status_code == 401
+        login_headers(client)
