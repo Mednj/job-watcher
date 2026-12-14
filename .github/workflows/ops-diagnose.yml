@@ -1,0 +1,25 @@
+name: Ops diagnose (read-only, one-off)
+on:
+  push:
+    branches: [ops/diagnose]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: [self-hosted, Linux, X64, job-watcher]
+    timeout-minutes: 10
+    steps:
+      - name: Production containers (read-only)
+        run: |
+          set +e
+          docker ps -a --filter label=com.docker.compose.project=job-watcher --format '{{.Names}}\t{{.Status}}\t{{.Image}}'
+          for c in job-watcher-watcher-1 job-watcher-jobteaser-browser-1; do
+            echo "== health $c"; docker inspect --format '{{json .State.Health}}' $c | python3 -c "import json,sys; h=json.load(sys.stdin) or {}; print(h.get('Status')); [print(l.get('Start'),l.get('ExitCode'),str(l.get('Output'))[:300]) for l in h.get('Log',[])]"
+          done
+          echo "== watcher logs"; docker logs --tail 150 job-watcher-watcher-1 2>&1 | grep -v "GET /api" | tail -80
+          echo "== external"; curl -s -o /dev/null -w "root %{http_code} %{time_total}s\n" https://job-watcher.yndevs.com/
+          curl -s -w "\nwell-known %{http_code}\n" https://job-watcher.yndevs.com/.well-known/oauth-authorization-server | head -c 600
+          curl -s -o /dev/null -w "mcp-unauth %{http_code}\n" -X POST -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d '{}' https://job-watcher.yndevs.com/mcp
+          curl -s -o /dev/null -w "local root %{http_code} %{time_total}s\n" http://127.0.0.1:8000/ ; curl -s -o /dev/null -w "lan root %{http_code}\n" http://$(hostname -I | awk '{print $1}'):8000/
+          df -h / | tail -1
+          exit 0
