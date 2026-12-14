@@ -870,3 +870,27 @@ pre {
     min-height: 40px;
   }
 }
+
+/* Real website logos: a white tile so every brand mark reads in light and dark mode. */
+.source-logo.has-img,
+:root[data-theme="light"] .source-logo.has-img,
+.job.applied .source-logo.has-img {
+  background: #fff;
+  padding: 5px;
+  overflow: hidden;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.08);
+}
+.source-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  border-radius: 4px;
+}
+.source-logo.has-img .source-logo-text {
+  display: none;
+}
+.job.applied .source-logo img {
+  opacity: 0.6;
+  filter: grayscale(0.4);
+}

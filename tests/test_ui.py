@@ -279,7 +279,7 @@ def test_job_text_cannot_inject_html(page):
     page.locator("#source-filter").select_option("linkedin")
     page.locator("#jobs h3 a").wait_for()
     assert page.locator("#jobs h3 a").inner_text() == malicious
-    assert page.locator("#jobs img").count() == 0
+    assert page.locator("#jobs img:not(.source-logo-img)").count() == 0
     assert page.locator("#jobs h3 a").get_attribute("href") == "#"
 
 
@@ -505,7 +505,7 @@ def test_application_tracking_flow_and_mobile_layout(page):
     page.locator(".tracking-badge.interviewing").wait_for()
     assert page.locator(".tracking-note").inner_text() == note
     assert not page.evaluate("Boolean(window.trackingInjected)")
-    assert page.locator("#tracking-list img").count() == 0
+    assert page.locator("#tracking-list img:not(.source-logo-img)").count() == 0
     page.locator("#tracking-filter").select_option("rejected")
     page.get_by_role("heading", name="No applications match these filters", exact=True).wait_for()
     page.locator("#tracking-filter").select_option("")
