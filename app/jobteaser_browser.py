@@ -42,13 +42,32 @@ def is_search_page(url):
     )
 
 
+CHALLENGE_TITLE_MARKERS = (
+    "security",
+    "just a moment",
+    "checkup",
+    "un instant",
+    "vérification",
+    "attention required",
+)
+CHALLENGE_BODY_MARKERS = (
+    "verify you are human",
+    "security check",
+    "captcha",
+    "vérifiez que vous êtes humain",
+    "vérification de sécurité",
+)
+
+
 def raise_if_challenge(html):
     """Stop on an already-visible challenge without requiring listings on the tab."""
     soup = BeautifulSoup(html, "html.parser")
     title = soup.title.get_text(" ", strip=True).casefold() if soup.title else ""
     body = soup.get_text(" ", strip=True).casefold()
-    if any(marker in title for marker in ("security", "just a moment", "checkup")) or any(
-        marker in body for marker in ("verify you are human", "security check", "captcha")
+    if (
+        any(marker in title for marker in CHALLENGE_TITLE_MARKERS)
+        or any(marker in body for marker in CHALLENGE_BODY_MARKERS)
+        or "captcha-delivery.com" in html
     ):
         raise SourceError("JobTeaser security challenge: complete it manually in the browser", 300)
 
@@ -198,7 +217,9 @@ async def collect_pages(page, url, max_pages=5, page_delay=2):
         await page.goto(url, wait_until="domcontentloaded", timeout=25000)
         await page.wait_for_function(
             "document.querySelector('[data-testid=jobad-card]') || "
-            "/security|just a moment|checkup/i.test(document.title) || "
+            "/security|just a moment|checkup|un instant|v\u00e9rification|attention required/i"
+            ".test(document.title) || "
+            "/captcha-delivery\\.com/.test(document.documentElement.innerHTML) || "
             "(document.querySelector('[data-testid=job-ads-wrapper]') && "
             "/(?:^|[^0-9])0\\s+offres?/.test(document.body.innerText))",
             timeout=15000,
@@ -222,6 +243,23 @@ async def collect_pages(page, url, max_pages=5, page_delay=2):
     return list(jobs.values())
 
 
+async def describe_tab(page):
+    """Short, secret-free description of the tab for an actionable error message."""
+    if page is None:
+        return ""
+    try:
+        title = (await asyncio.wait_for(page.title(), 3)).strip()
+    except Exception:  # noqa: BLE001 - diagnostics must never mask the original failure
+        title = ""
+    try:
+        parsed = urlparse(page.url)
+        where = f"{parsed.hostname or parsed.scheme}{parsed.path}"
+    except Exception:  # noqa: BLE001
+        where = ""
+    details = ", ".join(part for part in (f'"{title[:60]}"' if title else "", where) if part)
+    return f" (tab: {details})" if details else ""
+
+
 async def fetch_browser(search):
     endpoint = os.getenv("JOBTEASER_CDP_ENDPOINT", "").strip()
     if not endpoint:
@@ -240,11 +278,15 @@ async def fetch_browser(search):
             "Install requirements.browser.txt to enable the JobTeaser browser reader", 3600
         ) from None
     async with LOCK:
+        page = None
+        tab_info = ""
+        stage = "connect"
         try:
             async with async_playwright() as playwright:
                 browser = await playwright.chromium.connect_over_cdp(
                     endpoint, timeout=10000, no_defaults=True
                 )
+                stage = "page"
                 try:
                     pages = [
                         page
@@ -284,12 +326,29 @@ async def fetch_browser(search):
                     except ValueError:
                         raise SourceError("Invalid JobTeaser pagination settings", 3600) from None
                     jobs = await collect_pages(page, url, max_pages, delay)
+                except Error:
+                    # Describe the tab while the CDP connection is still open.
+                    tab_info = await describe_tab(page)
+                    raise
                 finally:
                     # Disconnect our CDP client; leave the dedicated browser open.
                     await browser.close()
-        except Error:
+        except Error as error:
+            logger.warning("JobTeaser browser %s failure: %s", stage, str(error)[:300])
+            if stage == "connect":
+                raise SourceError(
+                    "JobTeaser browser not reachable; restart the dedicated browser service",
+                    300,
+                ) from None
+            timed_out = "timeout" in type(error).__name__.casefold() or (
+                "timeout" in str(error).casefold()
+            )
             raise SourceError(
-                "JobTeaser browser unavailable or timed out; reopen the dedicated session", 300
+                "JobTeaser page "
+                + ("did not load search results in time" if timed_out else "failed")
+                + tab_info
+                + "; check the dedicated browser session",
+                300,
             ) from None
     return [
         job
