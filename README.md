@@ -47,6 +47,20 @@ job before another candidate or captures every listing on a site.
   manage statuses, dates, notes, and change history in **My applications**. Existing
   applied offers are not added automatically. Gmail sync is not yet connected.
 
+## AI agents (MCP)
+
+Job Watcher serves a remote [MCP](https://modelcontextprotocol.io) endpoint at
+`/mcp`, so an agent such as Claude can answer "today's DevOps offers" or "how
+healthy is the app?" from the web or a phone. Sign-in is OAuth 2.1 with your
+Job Watcher account; the tools are read-only and see only your own data. The tools
+and OAuth layer live in
+[mcp-integration-for-job-application](https://github.com/Mednj/mcp-integration-for-job-application),
+which also runs locally over stdio. In Claude: **Customize > Connectors > Add custom
+connector**, URL `https://<your-host>/mcp`.
+
+The endpoint is enabled when `MCP_PUBLIC_URL` or `APP_PUBLIC_ORIGIN` holds the public
+HTTPS origin; `MCP_REMOTE=off` disables it.
+
 ## Source availability
 
 Source selection is available in the app, but the integrations do not all have
