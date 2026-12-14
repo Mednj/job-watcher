@@ -10,7 +10,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Query, Request
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
@@ -18,6 +18,7 @@ from app import activity
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
 from app.health import source_issues
+from app.logos import LogoCache
 from app.models import (
     SOURCES,
     ApplicationStatus,
@@ -204,6 +205,22 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             STATIC / "sw.js",
             media_type="text/javascript",
             headers={"Cache-Control": "no-cache"},
+        )
+
+    logo_cache = LogoCache(Path(settings.database).parent / "logos")
+    app.state.logo_cache = logo_cache
+
+    @app.get("/logos/{source}.png", include_in_schema=False)
+    async def source_logo(source: str):
+        # Public like /static: <img> tags cannot send the API bearer token.
+        logo = await logo_cache.get(source)
+        if logo is None:
+            return JSONResponse(
+                {"detail": "No logo"}, status_code=404, headers={"Cache-Control": "no-store"}
+            )
+        data, media_type = logo
+        return Response(
+            data, media_type=media_type, headers={"Cache-Control": "public, max-age=604800"}
         )
 
     @app.get("/api/status")
