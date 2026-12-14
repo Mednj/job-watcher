@@ -4,3 +4,5 @@ httpx==0.28.1
 beautifulsoup4==4.15.0
 python-dotenv==1.2.4
 tzdata==2026.6
+# Remote MCP endpoint (/mcp). Pinned to a reviewed commit of the public MCP repository.
+job-watcher-mcp @ https://github.com/Mednj/mcp-integration-for-job-application/archive/f62ecd6d92f1e5b47313abb23283211bdd9423ef.tar.gz
