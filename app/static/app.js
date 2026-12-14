@@ -87,8 +87,16 @@ const safeJobUrl = (value) => {
   } catch { return "#"; }
 };
 const sourceName = (source) => sourceNames[source] || source;
+// Real website logo, with the two-letter badge kept underneath as the fallback.
 const logo = (source) =>
-  `<span class="source-logo ${esc(source)}" data-source="${esc(source)}">${esc(sourceName(source).slice(0, 2))}</span>`;
+  `<span class="source-logo has-img ${esc(source)}" data-source="${esc(source)}"><img class="source-logo-img" src="/logos/${encodeURIComponent(source)}.png" alt="" loading="lazy" decoding="async" /><span class="source-logo-text">${esc(sourceName(source).slice(0, 2))}</span></span>`;
+document.addEventListener("error", (event) => {
+  const img = event.target;
+  if (img instanceof HTMLImageElement && img.parentElement?.classList.contains("source-logo")) {
+    img.parentElement.classList.remove("has-img");
+    img.remove();
+  }
+}, true);
 const date = (timestamp) =>
   timestamp
     ? new Date(timestamp * 1000).toLocaleString([], {
