@@ -126,7 +126,7 @@ async def test_fair_scheduling_uses_shared_gap_after_cooldown(store, clock, monk
         calls.append(clock[0])
         return []
 
-    monitor = Monitor(store, Settings(), fetcher=success)
+    monitor = Monitor(store, Settings(linkedin_merge=False), fetcher=success)
     ticks = iter((299, 1, 59, 1))
 
     async def tick(seconds):

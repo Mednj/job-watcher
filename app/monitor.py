@@ -9,7 +9,7 @@ from app.checklog import classify
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
 from app.health import HealthReporter
-from app.models import SOURCES, SearchInput
+from app.models import SOURCES, SearchInput, normalize
 from app.oncall import OnCall
 from app.pacing import recovered, restricted
 from app.sources import (
@@ -17,6 +17,7 @@ from app.sources import (
     LINKEDIN_WINDOW,
     SourceError,
     fetch_jobs,
+    merged_keywords,
 )
 from app.store import Store
 from app.telegram import (
@@ -179,6 +180,138 @@ class Monitor:
                 ),
             )
 
+    def linkedin_group(self, chosen):
+        """Enabled LinkedIn searches (any account) that one merged query can serve.
+
+        LinkedIn already filters only roughly; every search keeps only the listings
+        its own title matching accepts, so merging keywords loses nothing as long as
+        the merged window is read completely (see scan_group).
+        """
+        if not self.settings.linkedin_merge:
+            return []
+
+        def key(search):
+            return (
+                normalize(search.get("location") or "France"),
+                search.get("contract") or "any",
+                search.get("experience") or "any",
+            )
+
+        group = [
+            s
+            for s in self.store.searches_for_source("linkedin")
+            if s["source"] == "linkedin" and s["enabled"] and key(s) == key(chosen)
+        ]
+        group.sort(key=lambda s: (s["id"] != chosen["id"], s["next_check"], s["id"]))
+        return group[: self.settings.linkedin_merge_max]
+
+    async def scan_group(self, members):
+        """One LinkedIn query for several searches, then each keeps its own matches."""
+        configs = [
+            SearchInput.model_validate(m).for_source("linkedin") for m in members
+        ]
+        merged = configs[0].model_copy(update={"keywords": merged_keywords(configs)})
+        window_seconds = max(self.linkedin_window(m) for m in members)
+        token = LINKEDIN_WINDOW.set(window_seconds)
+        complete = window_seconds <= LINKEDIN_COMPLETE_WINDOW
+        ids = [m["id"] for m in members]
+        start = time.perf_counter()
+        pages = []
+        try:
+            page = await self.fetcher(self.client, merged)
+            pages.append(page)
+            self.store.checks.record(
+                "linkedin", "ok", duration_ms=(time.perf_counter() - start) * 1000,
+                fetched=len(getattr(page, "candidates", page)), error=f"merged {ids}",
+            )
+            # A short window is small but unordered: read all of it. A long one (sweep,
+            # after an outage) stops once every search has already seen a listing.
+            while getattr(page, "has_more", False) and len(pages) < self.settings.max_pages:
+                if not complete and all(
+                    self.store.seen_any(m["id"], "linkedin", page.raw_keys) for m in members
+                ):
+                    break
+                await self.sleep(self.source_status("linkedin")["gap_seconds"])
+                page_start = time.perf_counter()
+                try:
+                    page = await self.fetcher(self.client, merged, page.next_offset)
+                except SourceError as exc:
+                    self.store.checks.record(
+                        "linkedin", classify(exc.status_code, str(exc)),
+                        page=len(pages) + 1, status_code=exc.status_code, error=str(exc),
+                        duration_ms=(time.perf_counter() - page_start) * 1000,
+                    )
+                    if exc.retry_after:
+                        self.restrict_source("linkedin", exc, max(1, exc.retry_after))
+                    break
+                if not page.raw_keys or set(page.raw_keys) <= {
+                    k for p in pages for k in p.raw_keys
+                }:
+                    break
+                pages.append(page)
+                self.store.checks.record(
+                    "linkedin", "ok", page=len(pages),
+                    duration_ms=(time.perf_counter() - page_start) * 1000,
+                    fetched=len(getattr(page, "candidates", page)), error=f"merged {ids}",
+                )
+            elapsed = (time.perf_counter() - start) * 1000
+            candidates = {
+                job.key: job for p in pages for job in getattr(p, "candidates", p)
+            }
+            raw_keys = [k for p in pages for k in getattr(p, "raw_keys", ())]
+            found = 0
+            for member, config in zip(members, configs):
+                matched = [job for job in candidates.values() if job.match_tier(config)]
+                found += self.store.record_scan(member["id"], config, matched, elapsed)
+                if raw_keys:
+                    self.store.mark_seen(member["id"], "linkedin", raw_keys)
+            if found:
+                self.wake_delivery.set()
+            minimum = self.min_gap("linkedin")
+            pacing = self.store.source_pacing("linkedin", minimum)
+            if pacing["cooldown_until"] <= time.time():
+                gap, successes = recovered(pacing["gap_seconds"], pacing["successes"], minimum)
+                self.store.save_source_pacing("linkedin", gap, successes, 0)
+        except SourceError as exc:
+            self.store.checks.record(
+                "linkedin", classify(exc.status_code, str(exc)), status_code=exc.status_code,
+                error=f"{exc} (merged {ids})",
+                duration_ms=(time.perf_counter() - start) * 1000,
+            )
+            retry_after = exc.retry_after
+            if exc.status_code == 429:
+                retry_after = max(1, retry_after if retry_after is not None else 300)
+            delay = 0
+            for member in members:
+                delay = max(
+                    delay,
+                    self.store.record_failure(member["id"], str(exc), retry_after, "linkedin"),
+                )
+            if retry_after:
+                self.restrict_source("linkedin", exc, max(delay, retry_after))
+            if exc.status_code != 429:
+                self.reset_recovery("linkedin")
+        except Exception as exc:
+            logger.error("Unexpected merged LinkedIn error; searches=%s", ids)
+            self.store.checks.record(
+                "linkedin", "error", error=f"Unexpected {type(exc).__name__} (merged {ids})",
+                duration_ms=(time.perf_counter() - start) * 1000,
+            )
+            self.reset_recovery("linkedin")
+            for member in members:
+                self.store.record_failure(
+                    member["id"], "Unexpected source error; inspect the service", source="linkedin"
+                )
+        finally:
+            LINKEDIN_WINDOW.reset(token)
+            self.store.set_source_ready(
+                "linkedin",
+                max(
+                    self.store.source_ready_at("linkedin"),
+                    time.time() + self.source_status("linkedin")["gap_seconds"],
+                ),
+            )
+
     def linkedin_window(self, search):
         """Seconds of LinkedIn history to ask for on this scan.
 
@@ -313,7 +446,12 @@ class Monitor:
                     if s["source"] == source and s["enabled"] and s["next_check"] <= now
                 ]
                 if candidates and self.source_status(source)["next_request"] <= now:
-                    await self.scan(min(candidates, key=lambda s: (s["next_check"], s["id"])))
+                    chosen = min(candidates, key=lambda s: (s["next_check"], s["id"]))
+                    group = self.linkedin_group(chosen) if source == "linkedin" else []
+                    if len(group) > 1:
+                        await self.scan_group(group)
+                    else:
+                        await self.scan(chosen)
             except Exception:
                 logger.error("Source worker error; source=%s", source)
             await asyncio.sleep(0.5)

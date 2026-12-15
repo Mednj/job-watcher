@@ -27,11 +27,14 @@ class PageJobs(list):
     Plain lists (e.g. single-page integrations) simply mean "no further pages".
     """
 
-    def __init__(self, jobs=(), raw_keys=(), has_more=False, next_offset=None):
+    def __init__(self, jobs=(), raw_keys=(), has_more=False, next_offset=None, candidates=None):
         super().__init__(jobs)
         self.raw_keys = list(raw_keys)
         self.has_more = has_more
         self.next_offset = next_offset
+        # French listings before keyword matching, for a merged query that several
+        # searches share: each search then keeps the ones that match it.
+        self.candidates = list(candidates) if candidates is not None else list(jobs)
 
 
 # LinkedIn's guest search ignores sortBy=DD: a 24 h window comes back in relevance
@@ -132,9 +135,7 @@ def search_url(search: SearchInput, offset: int = 0) -> str:
         # Use the requested French contract as a search term rather than mislabel full-time CDI.
         keywords = search.keywords
         if keywords.strip().casefold() == "it":
-            keywords = (
-                "(informatique OR IT OR cloud OR devops OR data OR software OR cybersécurité)"
-            )
+            keywords = f"({IT_QUERY})"
         if search.contract != "any":
             keywords += " " + search.contract
         params = {
@@ -195,9 +196,27 @@ async def fetch_jobs(client: httpx.AsyncClient, search: SearchInput, offset: int
         has_more, next_offset = len(jobs) >= 10, offset + len(jobs)
     else:
         has_more, next_offset = len(jobs) >= 10, offset + 1
+    french = [job for job in jobs if is_french_location(job.location)]
     return PageJobs(
-        [job for job in jobs if is_french_location(job.location) and job.match_tier(search)],
+        [job for job in french if job.match_tier(search)],
         [job.key for job in jobs],
         has_more,
         next_offset,
+        french,
     )
+
+
+IT_QUERY = "informatique OR IT OR cloud OR devops OR data OR software OR cybersécurité"
+
+
+def merged_keywords(configs):
+    """One LinkedIn query covering several searches: (a) OR (b) OR ..."""
+    terms = []
+    for config in configs:
+        keywords = config.keywords.strip()
+        if keywords.casefold() == "it":
+            keywords = IT_QUERY
+        term = f"({keywords})"
+        if term.casefold() not in (t.casefold() for t in terms):
+            terms.append(term)
+    return "(" + " OR ".join(terms) + ")" if len(terms) > 1 else terms[0][1:-1]
