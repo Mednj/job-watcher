@@ -7,7 +7,8 @@ costs a few thousand tokens.
 
 Safety limits:
 - The bundle is capped at MAX_BUNDLE_CHARS.
-- At most `diagnosis_daily_cap` calls per local day (default 20), one per incident.
+- At most `diagnosis_daily_cap` diagnoses per local day (default 20), one per incident.
+  An empty answer is asked again once (at most three requests per diagnosis).
 - CLAUDE_DIAGNOSIS=off disables it.
 - The API key is read by the SDK from ANTHROPIC_API_KEY. This module only checks that
   the variable is set; it never reads, logs or stores its value.
@@ -18,7 +19,6 @@ Safety limits:
 import logging
 import os
 import time
-from datetime import datetime, timezone
 
 from app.health import duration, local_now, source_name
 
@@ -26,8 +26,10 @@ logger = logging.getLogger(__name__)
 
 # About 4 to 5k tokens. Haiku's price is flat up to 100k tokens; this stays far below.
 MAX_BUNDLE_CHARS = 16000
-MAX_OUTPUT_TOKENS = 1024
+# Room for the ~150-word answer with a wide margin; still under $0.001 per call.
+MAX_OUTPUT_TOKENS = 2048
 CHECKS_IN_BUNDLE = 50
+REJECTED = "the Anthropic API rejected the request"
 TIMEOUT_SECONDS = 60
 
 RUNBOOK = """You are the on-call engineer for Job Watcher, a small Python service that scans \
@@ -59,12 +61,15 @@ worker or a stuck app; the app restarts workers itself, otherwise restart the wa
 - Every deploy restarts the app and the JobTeaser browser; failures in the first minutes \
 after a restart are expected.
 
-Answer in plain text, under 150 words, with exactly these lines:
-Cause: the most likely cause, in one sentence.
-Confidence: high, medium or low.
-Evidence: the two or three facts from the bundle that support it.
-Fix: what the owner should do now, or "wait" if it should recover by itself, and when \
-to worry. Name a concrete check or command when there is one.
+You are writing to the owner as their on-call teammate: first person ("I"), friendly \
+and direct, plain text, under 90 words, no greeting (the app adds it), exactly these \
+three lines:
+What happened: what broke and since when, in one sentence. Use the times as given \
+in the bundle (they are the owner's local time, HH:MM).
+My read: the most likely cause, then "high", "medium" or "low" confidence, and the one \
+or two facts from the bundle that support it.
+What I'd do: what the owner should do now, or "nothing for now" if it should recover by \
+itself, and when to worry. Name a concrete check or setting when there is one.
 Do not invent facts that are not in the bundle."""
 
 
@@ -96,8 +101,8 @@ def status(store, settings, now=None):
     }
 
 
-def _clock(moment):
-    return datetime.fromtimestamp(moment, timezone.utc).strftime("%H:%M:%S")
+def _clock(moment, zone="UTC"):
+    return local_now(zone, moment).strftime("%H:%M:%S")
 
 
 def _ago(moment, now):
@@ -109,12 +114,17 @@ def _ago(moment, now):
 def build_bundle(store, monitor, incident, now, max_chars=MAX_BUNDLE_CHARS):
     """Plain-text incident summary, at most `max_chars` characters."""
     source = incident.get("source")
+    zone = monitor.settings.timezone
+
+    def clock(moment):
+        return _clock(moment, zone)
+
     started = getattr(monitor.oncall, "started_at", None) if hasattr(monitor, "oncall") else None
     head = [
         "INCIDENT",
         f"what: {incident['title']}",
-        f"down for: {duration(now - incident['since'])} (since {_clock(incident['since'])} UTC); "
-        f"now {_clock(now)} UTC",
+        f"down for: {duration(now - incident['since'])} "
+        f"(since {clock(incident['since'])} local time); now {clock(now)} local time ({zone})",
         f"latest error: {incident.get('error') or 'none reported'}",
     ]
     if started:
@@ -128,7 +138,7 @@ def build_bundle(store, monitor, incident, now, max_chars=MAX_BUNDLE_CHARS):
         head.append(
             "open health incidents: "
             + ", ".join(
-                f"{source_name(key)} {value['kind']} since {_clock(value['since'])}"
+                f"{source_name(key)} {value['kind']} since {clock(value['since'])}"
                 for key, value in sorted(open_health.items())
             )
         )
@@ -175,7 +185,7 @@ def build_bundle(store, monitor, incident, now, max_chars=MAX_BUNDLE_CHARS):
         sections.append(
             "RECENT MONITORING EVENTS (newest first):\n"
             + "\n".join(
-                f"{_clock(event['created_at'])} {event['kind']}: {event['title']}"
+                f"{clock(event['created_at'])} {event['kind']}: {event['title']}"
                 for event in events
             )
         )
@@ -183,14 +193,14 @@ def build_bundle(store, monitor, incident, now, max_chars=MAX_BUNDLE_CHARS):
     checks_text = ""
     if source:
         lines = [
-            f"{_clock(row['at'])} p{row['page']} {row['outcome']}"
+            f"{clock(row['at'])} p{row['page']} {row['outcome']}"
             + (f" HTTP {row['status_code']}" if row["status_code"] else "")
             + (f" {round(row['duration_ms'])}ms" if row["duration_ms"] is not None else "")
             + (f" fetched {row['fetched']} new {row['new']}" if row["fetched"] is not None else "")
             + (f" | {str(row['error'])[:160]}" if row["error"] else "")
             for row in store.checks.recent(source, CHECKS_IN_BUNDLE)
         ]
-        header = f"LAST {len(lines)} CHECKS OF {source} (newest first, times UTC):"
+        header = f"LAST {len(lines)} CHECKS OF {source} (newest first, local times):"
         fixed = "\n\n".join(sections)
         room = max_chars - len(fixed) - len(header) - 4
         kept = []
@@ -224,15 +234,58 @@ async def diagnose(store, monitor, incident, now=None, client_factory=None):
         import anthropic
     except ImportError:
         return None, "the anthropic package is not installed"
-    client = (client_factory or _client)()
-    try:
-        response = await client.messages.create(
-            model=settings.diagnosis_model,
-            max_tokens=MAX_OUTPUT_TOKENS,
-            system=RUNBOOK,
-            output_config={"effort": "low"},
-            messages=[{"role": "user", "content": bundle}],
+    factory = client_factory or _client
+    stop = None
+    thinking_off = True
+    for attempt in (1, 2):
+        response, reason = await _ask(factory, settings, bundle, anthropic, thinking_off)
+        if response is None and reason == REJECTED and thinking_off:
+            # Should the model ever refuse "thinking disabled", ask once with defaults.
+            thinking_off = False
+            response, reason = await _ask(factory, settings, bundle, anthropic, False)
+        if response is None:
+            return None, reason
+        stop = response.stop_reason
+        usage = getattr(response, "usage", None)
+        types = [getattr(block, "type", "?") for block in response.content]
+        # Never the text itself: only what is needed to investigate an empty answer.
+        # WARNING so it reaches the container log (app loggers below WARNING are not
+        # printed); at most a few lines a day.
+        logger.warning(
+            "Claude diagnosis attempt %s: stop_reason=%s input_tokens=%s output_tokens=%s "
+            "blocks=%s",
+            attempt, stop, getattr(usage, "input_tokens", None),
+            getattr(usage, "output_tokens", None), ",".join(types) or "none",
         )
+        if stop == "refusal":
+            return None, "Claude declined to answer"
+        text = "\n".join(
+            block.text for block in response.content if getattr(block, "type", "") == "text"
+        ).strip()
+        if text:
+            if stop == "max_tokens":
+                text += "\n(answer cut short)"
+            return text[:2000], None
+        # Empty answer: ask once more, the same request. Counted as one diagnosis.
+    return None, f"Claude returned an empty answer twice (stop reason: {stop})"
+
+
+async def _ask(factory, settings, bundle, anthropic, thinking_off=True):
+    """One API request. Returns (response, None) or (None, reason)."""
+    client = factory()
+    request = {
+        "model": settings.diagnosis_model,
+        "max_tokens": MAX_OUTPUT_TOKENS,
+        "system": RUNBOOK,
+        "output_config": {"effort": "low"},
+        "messages": [{"role": "user", "content": bundle}],
+    }
+    if thinking_off:
+        # A short summary needs no extended thinking. With thinking on, the thinking
+        # could use the whole output budget and leave no text: an empty answer.
+        request["thinking"] = {"type": "disabled"}
+    try:
+        response = await client.messages.create(**request)
     except anthropic.AuthenticationError:
         return None, "the Anthropic API key was rejected"
     except anthropic.PermissionDeniedError:
@@ -241,7 +294,8 @@ async def diagnose(store, monitor, incident, now=None, client_factory=None):
         text = str(getattr(exc, "message", "")).casefold()
         if "credit" in text or "billing" in text:
             return None, "no Anthropic API credit left"
-        return None, "the Anthropic API rejected the request"
+        logger.warning("Anthropic API rejected the diagnosis request: %s", text[:300])
+        return None, REJECTED
     except anthropic.RateLimitError:
         return None, "the Anthropic API rate limit or spend limit was reached"
     except anthropic.APIStatusError as exc:
@@ -256,12 +310,7 @@ async def diagnose(store, monitor, incident, now=None, client_factory=None):
             await client.close()
         except Exception:  # noqa: BLE001
             pass
-    if response.stop_reason == "refusal":
-        return None, "Claude declined to answer"
-    text = "\n".join(
-        block.text for block in response.content if getattr(block, "type", "") == "text"
-    ).strip()
-    return (text[:2000], None) if text else (None, "Claude returned an empty answer")
+    return response, None
 
 
 def _client():

@@ -28,8 +28,17 @@ notification app, when scanning stops. Pages never go to users' Telegram chats.
 
 When a page opens, the app builds a small bundle (the source's last 50 checks, its distinct
 errors in 24 h, pacing, other sources in the last hour, recent events; at most 16,000
-characters) and sends it once to Claude Haiku with a fixed runbook. The answer (cause,
-confidence, evidence, fix) arrives as a second ntfy message and is saved in Events.
+characters, times in local time) and sends it once to Claude Haiku with a fixed runbook.
+The answer arrives as a second ntfy message, written like an on-call teammate, and is
+saved in Events:
+
+> 🤖 Claude (on-call agent): LinkedIn alert
+> Hi, I looked into the LinkedIn alert.
+> What happened: ... / My read: ... / What I'd do: ...
+
+Set `ONCALL_NAME` to be greeted by name (otherwise the first administrator's user name
+is used, unless it is "admin"). An empty answer is asked again once; every call logs its
+stop reason and token usage (never the text).
 
 - One call per incident, at most 20 a day (`DIAGNOSIS_DAILY_CAP`), no prompt caching, no tools.
 - `CLAUDE_DIAGNOSIS=off` switches it off.
@@ -51,7 +60,7 @@ confidence, evidence, fix) arrives as a second ntfy message and is saved in Even
 
 `PAGING`, `NTFY_URL`, `NTFY_TOPIC`, `PAGE_AFTER_MINUTES` (10), `PAGE_REPEAT_MINUTES` (5),
 `SELF_HEAL`, `HEARTBEAT_URL`, `CLAUDE_DIAGNOSIS`, `DIAGNOSIS_MODEL` (claude-haiku-5-5),
-`DIAGNOSIS_DAILY_CAP` (20). See `.env.example`.
+`DIAGNOSIS_DAILY_CAP` (20), `ONCALL_NAME`. See `.env.example`.
 
 The app cannot page when the whole server or app is down. For that, set `HEARTBEAT_URL`
 to an outside dead man's switch (for example a free healthchecks.io check that notifies

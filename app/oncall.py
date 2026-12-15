@@ -35,6 +35,9 @@ TOPIC_KEY = "ntfy_topic"
 # ntfy.sh limits anonymous publishers; stay well below whatever the quota is.
 DAILY_PUSH_LIMIT = 200
 URGENT, HIGH, DEFAULT, LOW = 5, 4, 3, 2
+# Claude's messages look like a teammate's, never like the app's urgent pages.
+AGENT = "\U0001f916 Claude (on-call agent):"
+AGENT_TAGS = ("claude-agent",)
 STUCK_BROWSER = ("did not load search results in time", "jobteaser page failed")
 
 
@@ -340,25 +343,40 @@ class OnCall:
         except Exception:  # noqa: BLE001
             logger.error("Diagnosis failed; incident=%s", key)
             text, reason = None, "unexpected error while asking Claude"
+        subject = source_name(incident["source"]) if incident.get("source") else "scanner"
+        title = f"{AGENT} {subject} alert"
         if text:
+            name = self.greeting_name()
+            message = f"Hi{' ' + name if name else ''}, I looked into the {subject} alert.\n{text}"
             await self.monitor.health.publish({
                 "kind": "diagnosis", "severity": "info", "source": incident.get("source"),
-                "title": f"Claude's diagnosis: {incident['title']}", "detail": text,
+                "title": title, "detail": message,
                 "data": {"key": key, "model": self.settings.diagnosis_model},
             })
-            await self.push(
-                f"Diagnosis: {incident['title']}", text, DEFAULT, ("mag",),
-            )
+            await self.push(title, message, DEFAULT, AGENT_TAGS)
             return
         if reason and diagnosis.key_present() and self.settings.diagnosis:
             # Only worth telling when a diagnosis was expected.
+            message = f"I couldn't look into the {subject} alert this time: {reason}."
             await self.monitor.health.publish({
                 "kind": "diagnosis_unavailable", "severity": "info",
                 "source": incident.get("source"),
-                "title": "No diagnosis for this incident", "detail": reason.capitalize() + ".",
+                "title": title, "detail": message,
                 "data": {"key": key},
             })
-            await self.push("No diagnosis", reason.capitalize() + ".", LOW, ("mag",))
+            await self.push(title, message, LOW, AGENT_TAGS)
+
+    def greeting_name(self):
+        """ONCALL_NAME, else the first administrator's user name unless it is "admin"."""
+        if self.settings.oncall_name:
+            return self.settings.oncall_name
+        for user in self.store.users():
+            if user.get("role") == "admin" and user["active"]:
+                name = str(user.get("username") or "")
+                if name and name.casefold() != "admin" and "@" not in name:
+                    return name[:40].title()
+                return ""
+        return ""
 
     async def test_page(self):
         return await self.push(

@@ -56,6 +56,8 @@ class Settings:
     diagnosis: bool = True
     diagnosis_model: str = "claude-haiku-5-5"
     diagnosis_daily_cap: int = 20
+    # First name used to greet the administrator in Claude's messages (optional).
+    oncall_name: str = ""
 
     @property
     def telegram_configured(self) -> bool:
@@ -107,4 +109,5 @@ class Settings:
             diagnosis=switch("CLAUDE_DIAGNOSIS"),
             diagnosis_model=os.getenv("DIAGNOSIS_MODEL", "").strip() or "claude-haiku-5-5",
             diagnosis_daily_cap=max(0, int(os.getenv("DIAGNOSIS_DAILY_CAP", "20"))),
+            oncall_name=os.getenv("ONCALL_NAME", "").strip()[:40],
         )
