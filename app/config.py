@@ -24,7 +24,9 @@ class Settings:
     linkedin_window: int = 300
     linkedin_sweep: int = 7200
     linkedin_sweep_pages: int = 3
-    linkedin_budget: int = 6
+    linkedin_budget: int = 2
+    # Seconds between result pages of the same LinkedIn round.
+    linkedin_page_gap: float = 60
     # Serve every LinkedIn search with one shared query (the LinkedIn feed).
     linkedin_merge: bool = True
     linkedin_merge_max: int = 30
@@ -78,7 +80,8 @@ class Settings:
             linkedin_window=max(120, min(3600, int(os.getenv("LINKEDIN_WINDOW_SECONDS", "300")))),
             linkedin_sweep=max(600, int(os.getenv("LINKEDIN_SWEEP_SECONDS", "7200"))),
             linkedin_sweep_pages=max(1, min(10, int(os.getenv("LINKEDIN_SWEEP_PAGES", "3")))),
-            linkedin_budget=max(2, min(180, int(os.getenv("LINKEDIN_HOURLY_BUDGET", "6")))),
+            linkedin_budget=max(1, min(180, int(os.getenv("LINKEDIN_HOURLY_BUDGET", "2")))),
+            linkedin_page_gap=max(20, float(os.getenv("LINKEDIN_PAGE_GAP_SECONDS", "60"))),
             linkedin_merge=os.getenv("LINKEDIN_MERGE", "on").strip().lower()
             not in ("0", "off", "false", "no"),
             linkedin_merge_max=max(1, min(50, int(os.getenv("LINKEDIN_MERGE_MAX", "30")))),
