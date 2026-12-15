@@ -19,6 +19,9 @@ class Settings:
     # Slower floors for sources that answer HTTP 429 at the default pace.
     linkedin_gap: float = 20
     workday_gap: float = 30
+    # LinkedIn: normal look-back window and how often a full 24 h sweep runs.
+    linkedin_window: int = 900
+    linkedin_sweep: int = 1800
     http_timeout: float = 20
     # Extra result pages read when a scan finds only unseen listings (e.g. after downtime).
     max_pages: int = 5
@@ -64,6 +67,8 @@ class Settings:
             source_gap=max(15, float(os.getenv("SOURCE_REQUEST_GAP_SECONDS", "15"))),
             linkedin_gap=max(15, float(os.getenv("LINKEDIN_REQUEST_GAP_SECONDS", "20"))),
             workday_gap=max(15, float(os.getenv("WORKDAY_REQUEST_GAP_SECONDS", "30"))),
+            linkedin_window=max(300, min(3600, int(os.getenv("LINKEDIN_WINDOW_SECONDS", "900")))),
+            linkedin_sweep=max(600, int(os.getenv("LINKEDIN_SWEEP_SECONDS", "1800"))),
             http_timeout=max(5, float(os.getenv("HTTP_TIMEOUT_SECONDS", "20"))),
             max_pages=min(20, max(1, int(os.getenv("MAX_RESULT_PAGES", "5")))),
             health_alerts=os.getenv("HEALTH_ALERTS", "on").strip().lower()

@@ -12,7 +12,12 @@ from app.health import HealthReporter
 from app.models import SOURCES, SearchInput
 from app.oncall import OnCall
 from app.pacing import recovered, restricted
-from app.sources import SourceError, fetch_jobs
+from app.sources import (
+    LINKEDIN_COMPLETE_WINDOW,
+    LINKEDIN_WINDOW,
+    SourceError,
+    fetch_jobs,
+)
 from app.store import Store
 from app.telegram import (
     DONE_LABELS,
@@ -43,6 +48,7 @@ class Monitor:
         self.oncall = OnCall(self)
         self.source_tasks = {}
         self.sleep = asyncio.sleep
+        self.last_sweep = {}
 
     async def start(self):
         self.client = httpx.AsyncClient(
@@ -86,6 +92,11 @@ class Monitor:
             search.get("source") or search["sources"][0]
         )
         start = time.perf_counter()
+        window = (
+            LINKEDIN_WINDOW.set(self.linkedin_window(search))
+            if config.source == "linkedin"
+            else None
+        )
         try:
             # Whether this search has a stored first page to catch up to. Without one
             # (first scan, or the first after this upgrade) there is nothing to reach.
@@ -158,6 +169,8 @@ class Monitor:
                     source=config.source,
                 )
         finally:
+            if window is not None:
+                LINKEDIN_WINDOW.reset(window)
             self.store.set_source_ready(
                 config.source,
                 max(
@@ -165,6 +178,27 @@ class Monitor:
                     time.time() + self.source_status(config.source)["gap_seconds"],
                 ),
             )
+
+    def linkedin_window(self, search):
+        """Seconds of LinkedIn history to ask for on this scan.
+
+        Normally the last `linkedin_window` seconds (15 min), read to the last page.
+        After an outage, a restart or a cooldown, the window stretches to cover the
+        time since this search's last successful check. Every `linkedin_sweep`
+        seconds a 24 h sweep catches anything the short windows could have missed.
+        """
+        now = time.time()
+        base = self.settings.linkedin_window
+        last_ok = search.get("last_success")
+        # The first sweep comes one interval after start-up, not in a burst at boot.
+        last_sweep = self.last_sweep.setdefault(search["id"], now)
+        if not last_ok or now - last_sweep >= self.settings.linkedin_sweep:
+            self.last_sweep[search["id"]] = now
+            return 86400
+        missed = now - last_ok
+        if missed + 120 <= base:
+            return base
+        return int(min(86400, missed + 300))
 
     def min_gap(self, source):
         """Normal pace of a source: the shared gap, or a slower floor where needed."""
@@ -204,7 +238,15 @@ class Monitor:
         """
         new, pages, seen_now = 0, 1, set(getattr(page, "raw_keys", ()))
         reached = self.store.seen_any(search["id"], config.source, seen_now)
-        while getattr(page, "has_more", False) and pages < self.settings.max_pages and not reached:
+        # A short LinkedIn window is not in date order but is small: read all of it.
+        complete = (
+            config.source == "linkedin" and LINKEDIN_WINDOW.get() <= LINKEDIN_COMPLETE_WINDOW
+        )
+        while (
+            getattr(page, "has_more", False)
+            and pages < self.settings.max_pages
+            and (complete or not reached)
+        ):
             await self.sleep(self.source_status(config.source)["gap_seconds"])
             start = time.perf_counter()
             try:
