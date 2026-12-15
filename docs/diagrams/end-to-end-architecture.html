@@ -1,0 +1,175 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><style>
+*{box-sizing:border-box;margin:0;padding:0}
+body{width:1840px;height:1120px;background:#fff;font-family:Inter,sans-serif;color:#1f2430;position:relative;overflow:hidden}
+.title{position:absolute;left:0;width:1840px;top:26px;text-align:center;font-size:19px}
+.sub{position:absolute;left:0;width:1840px;top:54px;text-align:center;font-size:14px;color:#5b6170}
+.lane{position:absolute;border:1.5px solid #d5d8de;border-radius:6px;background:#f8f9fb}
+.tab{position:absolute;background:#cfd3da;border-radius:4px;padding:5px 9px;font-size:14px;color:#1f2430}
+.b{position:absolute;border:2px solid;border-radius:6px;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;font-size:13.5px;line-height:1.35;padding:6px 10px}
+.b b{font-size:15px;font-weight:700;margin-bottom:2px}
+.board{background:#efe9fd;border-color:#8b5cf6}
+.core{background:#fff4d1;border-color:#d9a400}
+.rel{background:#dcf5e8;border-color:#16a34a}
+.ai{background:#fde4d7;border-color:#ea6a2a}
+.svc{background:#ddeffb;border-color:#2b9bd8}
+.ppl{background:#ffffff;border-color:#9aa1ad}
+.ci{background:#f1f2f5;border-color:#8a909c}
+.prod{background:#dcf5e8;border-color:#16a34a}
+.new{position:absolute;background:#16a34a;color:#fff;font-size:10.5px;font-weight:700;border-radius:3px;padding:1px 5px;letter-spacing:.3px}
+.cyl{position:absolute}
+svg{position:absolute;left:0;top:0}
+.lbl{font-size:12.5px;fill:#1f2430;font-family:Inter}
+.leg{position:absolute;top:1066px;height:34px;border:2px solid;border-radius:5px;font-size:13.5px;display:flex;align-items:center;justify-content:center}
+</style></head><body>
+<div class="title"><b>Job Watcher, end to end</b>: from the job boards to a phone alert, with Claude, paging and a 4-minute release path</div>
+<div class="sub">Self-hosted on a home server with Docker Compose, published by Cloudflare at job-watcher.yndevs.com</div>
+
+<!-- lanes -->
+<div class="tab" style="left:30px;top:84px">1. Job boards</div>
+<div class="lane" style="left:30px;top:118px;width:300px;height:730px"></div>
+<div class="tab" style="left:370px;top:84px">2. Home server (Docker Compose)</div>
+<div class="lane" style="left:370px;top:118px;width:895px;height:730px"></div>
+<div class="tab" style="left:1305px;top:84px">3. Outside services</div>
+<div class="lane" style="left:1305px;top:118px;width:250px;height:730px"></div>
+<div class="tab" style="left:1595px;top:84px">4. People and agents</div>
+<div class="lane" style="left:1595px;top:118px;width:215px;height:730px"></div>
+<div class="tab" style="left:30px;top:872px">5. Release path (GitHub Actions)</div>
+<div class="lane" style="left:30px;top:906px;width:1780px;height:134px"></div>
+
+<!-- job boards -->
+<div class="b board" style="left:55px;top:160px;width:250px;height:100px"><b>LinkedIn</b>one shared, paced query for all searches (20 s floor)</div>
+<div class="b board" style="left:55px;top:285px;width:250px;height:90px"><b>JobTeaser</b>dedicated Chromium driven over CDP</div>
+<div class="b board" style="left:55px;top:400px;width:250px;height:70px"><b>HelloWork</b></div>
+<div class="b board" style="left:55px;top:495px;width:250px;height:90px"><b>And more</b>WTTJ, France Travail, 28 company career sites</div>
+<div style="position:absolute;left:55px;top:610px;width:250px;font-size:12.5px;color:#5b6170;text-align:center;line-height:1.4">LinkedIn, JobTeaser and HelloWork<br>are the "big three": watched and<br>paged on if they stop for 10 min</div>
+
+<!-- home server row 1 -->
+<div class="b core" style="left:395px;top:160px;width:240px;height:100px"><b>Scanner</b>one worker per source, adaptive pacing on HTTP 429</div>
+<div class="b core" style="left:702px;top:160px;width:240px;height:100px"><b>Matching + dedupe</b>synonyms, strong / possible / near tiers, cross-board dedupe</div>
+<div class="b core" style="left:1005px;top:160px;width:240px;height:100px"><b>Alert queue</b>durable, sent at once, retried if Telegram fails</div>
+<!-- row 2 -->
+<div class="b rel" style="left:395px;top:345px;width:240px;height:100px"><b>Check history</b>every check logged: result, timing, errors (7 days, hourly 180 days)</div>
+<div class="new" style="left:405px;top:337px">NEW</div>
+<svg width="1840" height="1120" style="z-index:0">
+  <g>
+    <path d="M702 360 v70 a120 14 0 0 0 240 0 v-70" fill="#fff4d1" stroke="#d9a400" stroke-width="2"/>
+    <ellipse cx="822" cy="360" rx="120" ry="14" fill="#fff4d1" stroke="#d9a400" stroke-width="2"/>
+  </g>
+</svg>
+<div style="position:absolute;left:702px;top:378px;width:240px;text-align:center;font-size:13.5px;line-height:1.35"><b style="font-size:15px">SQLite</b><br>offers, users, searches,<br>checks, events</div>
+<div class="b core" style="left:1005px;top:345px;width:240px;height:100px"><b>FastAPI app</b>dashboard, REST API, Monitoring page, /mcp endpoint</div>
+<!-- row 3 -->
+<div class="b rel" style="left:395px;top:530px;width:240px;height:100px"><b>Health monitor</b>no success for 10 min, dead worker; self-heals known faults</div>
+<div class="new" style="left:405px;top:522px">NEW</div>
+<div class="b rel" style="left:702px;top:530px;width:240px;height:100px"><b>On-call pager</b>urgent page, reminder every 5 min, "back to normal"</div>
+<div class="new" style="left:712px;top:522px">NEW</div>
+<div class="b ai" style="left:1005px;top:530px;width:240px;height:100px"><b>Claude diagnosis agent</b>reads the incident bundle, returns cause, evidence, fix</div>
+<div class="new" style="left:1015px;top:522px">NEW</div>
+
+<!-- outside services -->
+<div class="b svc" style="left:1325px;top:160px;width:210px;height:100px"><b>Telegram</b>each user's own bot: job offers only</div>
+<div class="b svc" style="left:1325px;top:345px;width:210px;height:100px"><b>Cloudflare</b>TLS, public hostname</div>
+<div class="b ai" style="left:1325px;top:530px;width:210px;height:100px"><b>Anthropic API</b>Claude Haiku, max 20 calls a day</div>
+<div class="b svc" style="left:1325px;top:715px;width:210px;height:90px"><b>ntfy</b>push notifications on a private topic</div>
+
+<!-- people -->
+<div class="b ppl" style="left:1610px;top:160px;width:185px;height:100px"><b>Users' phones</b>an alert seconds after a match</div>
+<div class="b ppl" style="left:1610px;top:318px;width:185px;height:82px"><b>Browser</b>dashboard, tracking, monitoring</div>
+<div class="b ai" style="left:1610px;top:420px;width:185px;height:92px"><b>Claude apps</b>desktop, web, phone: MCP tools</div>
+<div class="b ppl" style="left:1610px;top:715px;width:185px;height:90px"><b>Admin's phone</b>loud page, then the diagnosis</div>
+
+<!-- CI -->
+<div class="b ci" style="left:55px;top:935px;width:300px;height:80px"><b>Pull request into dev</b>lint and tests in parallel, ~1.5 min</div>
+<div class="b ci" style="left:400px;top:935px;width:300px;height:80px"><b>Merge into dev</b>tests + isolated boot on the server</div>
+<div class="b ci" style="left:745px;top:935px;width:300px;height:80px"><b>Automatic promotion</b>test, pre-prod and main in one push</div>
+<div class="b ci" style="left:1090px;top:935px;width:300px;height:80px"><b>Deploy (self-hosted runner)</b>DB backup, rollback images, health check</div>
+<div class="b prod" style="left:1435px;top:935px;width:350px;height:80px"><b>Production</b>live about 4 min after the merge</div>
+
+<svg width="1840" height="1120" style="z-index:5">
+<defs>
+ <marker id="k" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#3a404c"/></marker>
+ <marker id="p" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#8b5cf6"/></marker>
+ <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#16a34a"/></marker>
+ <marker id="o" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#ea6a2a"/></marker>
+ <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2b9bd8"/></marker>
+</defs>
+<g fill="none" stroke-width="1.8">
+ <!-- boards to scanner -->
+ <path d="M305 210 L393 192" stroke="#8b5cf6" marker-start="p"/>
+ <path d="M305 330 L393 210" stroke="#8b5cf6" marker-start="p"/>
+ <path d="M305 435 L393 226" stroke="#8b5cf6" marker-start="p"/>
+ <path d="M305 540 L393 242" stroke="#8b5cf6" marker-start="p"/>
+ <!-- core flow -->
+ <path d="M635 200 L700 200" stroke="#3a404c" marker-end="k"/>
+ <path d="M942 210 L1003 210" stroke="#3a404c" marker-end="k"/>
+ <path d="M1245 210 L1323 210" stroke="#2b9bd8" marker-end="b"/>
+ <path d="M1535 210 L1608 210" stroke="#2b9bd8" marker-end="b"/>
+ <path d="M822 260 L822 344" stroke="#3a404c" marker-end="k"/>
+ <path d="M942 395 L1003 395" stroke="#3a404c" marker-end="k" marker-start="k"/>
+ <path d="M1325 395 L1247 395" stroke="#3a404c" marker-end="k"/>
+ <path d="M1610 360 L1537 380" stroke="#3a404c" marker-end="k"/>
+ <path d="M1610 466 L1537 418" stroke="#ea6a2a" marker-end="o"/>
+ <!-- reliability loop -->
+ <path d="M515 260 L515 343" stroke="#16a34a" marker-end="g"/>
+ <path d="M515 445 L515 528" stroke="#16a34a" marker-end="g"/>
+ <path d="M635 580 L700 580" stroke="#16a34a" marker-end="g"/>
+ <path d="M942 565 L1003 565" stroke="#ea6a2a" marker-end="o"/>
+ <path d="M1005 600 L944 600" stroke="#ea6a2a" marker-end="o"/>
+ <path d="M1245 580 L1323 580" stroke="#ea6a2a" marker-end="o"/>
+ <path d="M822 630 L822 760 L1323 760" stroke="#16a34a" marker-end="g"/>
+ <path d="M1535 760 L1608 760" stroke="#16a34a" marker-end="g"/>
+ <path d="M635 548 L668 548 L668 245 L637 245" stroke="#16a34a" stroke-dasharray="6 5" marker-end="g"/>
+ <!-- deploy -->
+ <path d="M355 975 L398 975" stroke="#3a404c" marker-end="k"/>
+ <path d="M700 975 L743 975" stroke="#3a404c" marker-end="k"/>
+ <path d="M1045 975 L1088 975" stroke="#3a404c" marker-end="k"/>
+ <path d="M1390 975 L1433 975" stroke="#3a404c" marker-end="k"/>
+ <path d="M1240 935 L1240 851" stroke="#3a404c" stroke-dasharray="6 5" marker-end="k"/>
+</g>
+<g class="lbl">
+ <text x="318" y="172">scans</text>
+ <text x="668" y="192" text-anchor="middle">new</text>
+ <text x="972" y="202" text-anchor="middle">match</text>
+ <text x="1284" y="202" text-anchor="middle">offers</text>
+ <text x="830" y="307">store</text>
+ <text x="523" y="307">every check</text>
+ <text x="523" y="492">last 50 checks</text>
+ <text x="668" y="572" text-anchor="middle">incident</text>
+ <text x="972" y="557" text-anchor="middle">bundle</text>
+ <text x="972" y="618" text-anchor="middle">cause, fix</text>
+ <text x="1284" y="572" text-anchor="middle">1 call</text>
+ <text x="1072" y="752" text-anchor="middle">page now, then Claude's diagnosis as a 2nd message</text>
+ <text x="656" y="400" transform="rotate(-90 656 400)" text-anchor="middle" fill="#16a34a">self-heal: restart worker / Chromium</text>
+ <text x="973" y="385" text-anchor="middle">read,</text><text x="973" y="415" text-anchor="middle">write</text>
+ <text x="1286" y="385" text-anchor="middle">web, API,</text><text x="1286" y="415" text-anchor="middle">/mcp</text>
+ <text x="1572" y="358" text-anchor="middle">HTTPS</text>
+ <text x="1560" y="492" text-anchor="middle">MCP, OAuth 2.1</text>
+ <text x="1250" y="895">deploys</text>
+</g>
+</svg>
+
+<!-- legend -->
+<div class="leg board" style="left:30px;width:170px">Job boards</div>
+<div class="leg core" style="left:215px;width:220px">Job Watcher core</div>
+<div class="leg rel" style="left:450px;width:300px">Reliability loop: logs, health, paging</div>
+<div class="leg ai" style="left:765px;width:200px">Claude and MCP</div>
+<div class="leg svc" style="left:980px;width:200px">Delivery services</div>
+<div class="leg ppl" style="left:1195px;width:170px">People</div>
+<div class="leg ci" style="left:1380px;width:200px">CI/CD</div>
+<div style="position:absolute;top:1066px;left:1600px;width:210px;height:34px;display:flex;align-items:center;font-size:13px;color:#5b6170"><span class="new" style="position:static;margin-right:6px">NEW</span> added in December 2026</div>
+<script>
+const NS="http://www.w3.org/2000/svg";
+document.querySelectorAll("path[marker-end],path[marker-start]").forEach(p=>{
+ const nums=p.getAttribute("d").match(/-?\d+(\.\d+)?/g).map(Number);
+ // reconstruct absolute points (M x y, L x y, absolute only)
+ const pts=[];for(let i=0;i<nums.length;i+=2)pts.push([nums[i],nums[i+1]]);
+ const col=p.getAttribute("stroke");
+ const head=(a,b)=>{const dx=b[0]-a[0],dy=b[1]-a[1],L=Math.hypot(dx,dy),ux=dx/L,uy=dy/L,s=10,w=4.5;
+  const t=document.createElementNS(NS,"polygon");
+  t.setAttribute("points",`${b[0]},${b[1]} ${b[0]-ux*s-uy*w},${b[1]-uy*s+ux*w} ${b[0]-ux*s+uy*w},${b[1]-uy*s-ux*w}`);
+  t.setAttribute("fill",col);t.setAttribute("stroke","none");p.parentNode.appendChild(t);};
+ if(p.hasAttribute("marker-end"))head(pts[pts.length-2],pts[pts.length-1]);
+ if(p.hasAttribute("marker-start"))head(pts[1],pts[0]);
+});
+</script></body></html>
