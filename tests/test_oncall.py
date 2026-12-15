@@ -75,12 +75,12 @@ async def settle(oncall):
     await asyncio.gather(*oncall.tasks, return_exceptions=True)
 
 
-async def test_rate_limited_linkedin_pages_repeats_and_recovers(store, clock):
-    search(store)
+async def test_failing_source_pages_hourly_and_recovers(store, clock):
+    search(store, "hellowork")
     monitor, oncall, phone, diagnoses = oncall_for(store, clock)
-    store.checks.record("linkedin", "ok", now=clock[0])
+    store.checks.record("hellowork", "ok", now=clock[0])
     for minute in range(1, 10):
-        store.checks.record("linkedin", "rate_limited", status_code=429, error="HTTP 429",
+        store.checks.record("hellowork", "rate_limited", status_code=429, error="HTTP 429",
                             now=T0 + minute * 60)
     clock[0] = T0 + 9 * 60
     await oncall.tick()
@@ -93,21 +93,22 @@ async def test_rate_limited_linkedin_pages_repeats_and_recovers(store, clock):
     page = phone.messages[0]
     assert page["priority"] == 5
     assert page["topic"] == oncall.topic() and page["topic"].startswith("jobwatcher-")
-    assert page["title"] == "LinkedIn: no successful scan"
+    assert page["title"] == "HelloWork: no successful scan"
     assert "HTTP 429" in page["message"]
     assert len(diagnoses) == 1  # One diagnosis per incident.
 
-    clock[0] += 60
+    clock[0] += 59 * 60
+    store.checks.record("hellowork", "error", error="HTTP 503", now=clock[0] - 1)
     await oncall.tick()
-    assert len(phone.messages) == 1  # No repeat before 5 minutes.
-    clock[0] += 240
+    assert len(phone.messages) == 1  # No repeat within the hour.
+    clock[0] += 60
     await oncall.tick()
     assert len(phone.messages) == 2
     assert phone.messages[1]["title"].startswith("Still down")
     assert phone.messages[1]["priority"] == 5
     assert len(diagnoses) == 1
 
-    store.checks.record("linkedin", "ok", now=clock[0])
+    store.checks.record("hellowork", "ok", now=clock[0])
     clock[0] += 60
     await oncall.tick()
     assert phone.messages[-1]["priority"] == 2
@@ -115,6 +116,72 @@ async def test_rate_limited_linkedin_pages_repeats_and_recovers(store, clock):
     assert oncall.incidents() == {}
     kinds = [event["kind"] for event in store.monitor_events()]
     assert kinds[:2] == ["page_resolved", "page_opened"]
+    await oncall.close()
+
+
+async def test_flapping_source_rings_at_most_once_an_hour(store, clock):
+    search(store, "hellowork")
+    monitor, oncall, phone, diagnoses = oncall_for(store, clock)
+    store.checks.record("hellowork", "ok", now=T0)
+    store.checks.record("hellowork", "error", error="HTTP 503", now=T0 + 60)
+    clock[0] = T0 + 600
+    await oncall.tick()
+    await settle(oncall)
+    assert len(phone.messages) == 1 and len(diagnoses) == 1
+
+    # Recovers at +15 min (quiet all-clear), fails again and stays down.
+    store.checks.record("hellowork", "ok", now=T0 + 900)
+    clock[0] = T0 + 960
+    await oncall.tick()
+    assert phone.messages[-1]["title"].startswith("Back to normal")
+    store.checks.record("hellowork", "error", error="HTTP 503", now=T0 + 1000)
+    clock[0] = T0 + 900 + 600
+    await oncall.tick()
+    await settle(oncall)
+    assert len(phone.messages) == 2  # Second outage within the hour: no new page.
+    assert store.monitor_events()[0]["title"].startswith("Not paged")
+    assert len(diagnoses) == 1
+
+    # The hour since the first page is over: it rings once, then Claude looks at it.
+    clock[0] = T0 + 600 + 3600
+    store.checks.record("hellowork", "error", error="HTTP 503", now=clock[0] - 1)
+    await oncall.tick()
+    await settle(oncall)
+    assert phone.messages[-1]["title"] == "Still down: HelloWork: no successful scan"
+    assert len(diagnoses) == 2
+
+    # Recovering silently after a silent incident sends no all-clear.
+    store.checks.record("hellowork", "ok", now=clock[0])
+    clock[0] += 60
+    await oncall.tick()
+    assert phone.messages[-1]["title"].startswith("Back to normal")
+    count = len(phone.messages)
+    store.checks.record("hellowork", "error", error="HTTP 503", now=clock[0] + 10)
+    clock[0] += 600
+    await oncall.tick()
+    store.checks.record("hellowork", "ok", now=clock[0])
+    clock[0] += 60
+    await oncall.tick()
+    assert len(phone.messages) == count
+    await oncall.close()
+
+
+async def test_linkedin_pages_after_two_missed_feed_rounds(store, clock):
+    search(store)
+    monitor, oncall, phone, _ = oncall_for(store, clock)
+    assert oncall.page_after("linkedin") == 3600  # 2 requests an hour: rounds 30 min apart.
+    store.checks.record("linkedin", "ok", now=T0)
+    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 1800)
+    clock[0] = T0 + 1860
+    await oncall.tick()
+    assert phone.messages == []  # One refused round is not an outage.
+    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 3590)
+    clock[0] = T0 + 3600
+    await oncall.tick()
+    await settle(oncall)
+    assert phone.messages[0]["title"] == "LinkedIn: no successful scan"
+    unmerged = Monitor(store, Settings(linkedin_merge=False)).oncall
+    assert unmerged.page_after("linkedin") == 600
     await oncall.close()
 
 
@@ -238,8 +305,8 @@ async def test_diagnosis_is_sent_as_second_message(store, clock):
         return "Cause: LinkedIn rate limit.\nConfidence: high", None
 
     oncall.diagnose = answer
-    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 60)
-    clock[0] = T0 + 600
+    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 3500)
+    clock[0] = T0 + 3600
     await oncall.tick()
     await settle(oncall)
     assert [m["title"] for m in phone.messages] == [
