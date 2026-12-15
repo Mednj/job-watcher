@@ -7,7 +7,8 @@ costs a few thousand tokens.
 
 Safety limits:
 - The bundle is capped at MAX_BUNDLE_CHARS.
-- At most `diagnosis_daily_cap` calls per local day (default 20), one per incident.
+- At most `diagnosis_daily_cap` diagnoses per local day (default 20), one per incident.
+  An empty answer is asked again once (at most three requests per diagnosis).
 - CLAUDE_DIAGNOSIS=off disables it.
 - The API key is read by the SDK from ANTHROPIC_API_KEY. This module only checks that
   the variable is set; it never reads, logs or stores its value.
@@ -26,8 +27,10 @@ logger = logging.getLogger(__name__)
 
 # About 4 to 5k tokens. Haiku's price is flat up to 100k tokens; this stays far below.
 MAX_BUNDLE_CHARS = 16000
-MAX_OUTPUT_TOKENS = 1024
+# Room for the ~150-word answer with a wide margin; still under $0.001 per call.
+MAX_OUTPUT_TOKENS = 2048
 CHECKS_IN_BUNDLE = 50
+REJECTED = "the Anthropic API rejected the request"
 TIMEOUT_SECONDS = 60
 
 RUNBOOK = """You are the on-call engineer for Job Watcher, a small Python service that scans \
@@ -224,15 +227,58 @@ async def diagnose(store, monitor, incident, now=None, client_factory=None):
         import anthropic
     except ImportError:
         return None, "the anthropic package is not installed"
-    client = (client_factory or _client)()
-    try:
-        response = await client.messages.create(
-            model=settings.diagnosis_model,
-            max_tokens=MAX_OUTPUT_TOKENS,
-            system=RUNBOOK,
-            output_config={"effort": "low"},
-            messages=[{"role": "user", "content": bundle}],
+    factory = client_factory or _client
+    stop = None
+    thinking_off = True
+    for attempt in (1, 2):
+        response, reason = await _ask(factory, settings, bundle, anthropic, thinking_off)
+        if response is None and reason == REJECTED and thinking_off:
+            # Should the model ever refuse "thinking disabled", ask once with defaults.
+            thinking_off = False
+            response, reason = await _ask(factory, settings, bundle, anthropic, False)
+        if response is None:
+            return None, reason
+        stop = response.stop_reason
+        usage = getattr(response, "usage", None)
+        types = [getattr(block, "type", "?") for block in response.content]
+        # Never the text itself: only what is needed to investigate an empty answer.
+        # WARNING so it reaches the container log (app loggers below WARNING are not
+        # printed); at most a few lines a day.
+        logger.warning(
+            "Claude diagnosis attempt %s: stop_reason=%s input_tokens=%s output_tokens=%s "
+            "blocks=%s",
+            attempt, stop, getattr(usage, "input_tokens", None),
+            getattr(usage, "output_tokens", None), ",".join(types) or "none",
         )
+        if stop == "refusal":
+            return None, "Claude declined to answer"
+        text = "\n".join(
+            block.text for block in response.content if getattr(block, "type", "") == "text"
+        ).strip()
+        if text:
+            if stop == "max_tokens":
+                text += "\n(answer cut short)"
+            return text[:2000], None
+        # Empty answer: ask once more, the same request. Counted as one diagnosis.
+    return None, f"Claude returned an empty answer twice (stop reason: {stop})"
+
+
+async def _ask(factory, settings, bundle, anthropic, thinking_off=True):
+    """One API request. Returns (response, None) or (None, reason)."""
+    client = factory()
+    request = {
+        "model": settings.diagnosis_model,
+        "max_tokens": MAX_OUTPUT_TOKENS,
+        "system": RUNBOOK,
+        "output_config": {"effort": "low"},
+        "messages": [{"role": "user", "content": bundle}],
+    }
+    if thinking_off:
+        # A short summary needs no extended thinking. With thinking on, the thinking
+        # could use the whole output budget and leave no text: an empty answer.
+        request["thinking"] = {"type": "disabled"}
+    try:
+        response = await client.messages.create(**request)
     except anthropic.AuthenticationError:
         return None, "the Anthropic API key was rejected"
     except anthropic.PermissionDeniedError:
@@ -241,7 +287,8 @@ async def diagnose(store, monitor, incident, now=None, client_factory=None):
         text = str(getattr(exc, "message", "")).casefold()
         if "credit" in text or "billing" in text:
             return None, "no Anthropic API credit left"
-        return None, "the Anthropic API rejected the request"
+        logger.warning("Anthropic API rejected the diagnosis request: %s", text[:300])
+        return None, REJECTED
     except anthropic.RateLimitError:
         return None, "the Anthropic API rate limit or spend limit was reached"
     except anthropic.APIStatusError as exc:
@@ -256,12 +303,7 @@ async def diagnose(store, monitor, incident, now=None, client_factory=None):
             await client.close()
         except Exception:  # noqa: BLE001
             pass
-    if response.stop_reason == "refusal":
-        return None, "Claude declined to answer"
-    text = "\n".join(
-        block.text for block in response.content if getattr(block, "type", "") == "text"
-    ).strip()
-    return (text[:2000], None) if text else (None, "Claude returned an empty answer")
+    return response, None
 
 
 def _client():

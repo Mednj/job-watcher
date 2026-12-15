@@ -255,13 +255,16 @@ async def test_diagnosis_is_sent_as_second_message(store, clock):
 
 class FakeMessages:
     def __init__(self, outcome):
+        # One outcome for every call, or a list consumed in order.
+        self.outcomes = list(outcome) if isinstance(outcome, list) else None
         self.outcome, self.calls = outcome, []
 
     async def create(self, **kwargs):
         self.calls.append(kwargs)
-        if isinstance(self.outcome, Exception):
-            raise self.outcome
-        return self.outcome
+        outcome = self.outcomes.pop(0) if self.outcomes is not None else self.outcome
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
 
 
 class FakeClient:
@@ -276,6 +279,7 @@ class FakeClient:
 def reply(text, stop_reason="end_turn"):
     return SimpleNamespace(
         stop_reason=stop_reason,
+        usage=SimpleNamespace(input_tokens=3000, output_tokens=120),
         content=[SimpleNamespace(type="thinking", thinking=""),
                  SimpleNamespace(type="text", text=text)],
     )
@@ -393,3 +397,52 @@ def test_oncall_api_is_admin_only_and_never_exposes_a_key(tmp_path, monkeypatch)
         app.state.monitor.oncall.push = fake_push
         assert client.post("/api/admin/oncall/test", headers=admin).json()["ok"] is True
         assert sent and sent[0][2] == 5
+
+
+async def test_empty_answer_is_asked_again_and_logged(store, clock, monkeypatch, caplog):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    monitor = Monitor(store, Settings())
+    empty = SimpleNamespace(stop_reason="max_tokens", content=[],
+                            usage=SimpleNamespace(input_tokens=3000, output_tokens=2048))
+    client = FakeClient([empty, reply("Cause: rate limit.")])
+    with caplog.at_level("WARNING", logger="app.diagnosis"):
+        text, reason = await diagnosis.diagnose(
+            store, monitor, incident(), T0, lambda: client
+        )
+    assert (text, reason) == ("Cause: rate limit.", None)
+    assert len(client.messages.calls) == 2
+    assert all(call["thinking"] == {"type": "disabled"} for call in client.messages.calls)
+    assert all(call["max_tokens"] == 2048 for call in client.messages.calls)
+    logged = caplog.text
+    assert "stop_reason=max_tokens" in logged and "output_tokens=2048" in logged
+    assert "blocks=none" in logged and "Cause: rate limit" not in logged
+    assert diagnosis.used_today(store, monitor.settings, T0) == 1  # One diagnosis.
+
+    client = FakeClient([empty, empty])
+    text, reason = await diagnosis.diagnose(store, monitor, incident(), T0, lambda: client)
+    assert text is None
+    assert reason == "Claude returned an empty answer twice (stop reason: max_tokens)"
+
+
+async def test_cut_short_answer_is_kept_and_marked(store, clock, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    monitor = Monitor(store, Settings())
+    client = FakeClient(reply("Cause: rate limit.", "max_tokens"))
+    text, _ = await diagnosis.diagnose(store, monitor, incident(), T0, lambda: client)
+    assert text == "Cause: rate limit.\n(answer cut short)"
+
+
+async def test_rejected_thinking_setting_falls_back_to_defaults(store, clock, monkeypatch):
+    import anthropic
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    monitor = Monitor(store, Settings())
+    rejected = anthropic.BadRequestError(
+        "thinking: disabled is not supported",
+        response=httpx2_response(httpx2_request(), 400), body=None,
+    )
+    client = FakeClient([rejected, reply("Cause: rate limit.")])
+    text, _ = await diagnosis.diagnose(store, monitor, incident(), T0, lambda: client)
+    assert text == "Cause: rate limit."
+    assert "thinking" in client.messages.calls[0]
+    assert "thinking" not in client.messages.calls[1]
