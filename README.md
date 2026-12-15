@@ -58,11 +58,55 @@ job before another candidate or captures every listing on a site.
   choice is saved in that browser without exposing it to other accounts.
 - **Persistent storage:** searches, source state, job history, user settings, and
   pending deliveries survive container restarts in the data volume.
+- **No silent failures:** every source check is logged (Monitoring > Check history), and
+  if scanning stops the admin's phone is paged through ntfy, with a Claude-written
+  diagnosis a minute later ([on-call](docs/ONCALL.md)).
 - **Application progress:** explicitly opt in after confirming you applied, then
   manage statuses, dates, notes, and change history in **My applications**. Existing
   applied offers are not added automatically. Gmail sync is not yet connected.
 
-## Architecture and deployment
+## End-to-end architecture
+
+[![Job Watcher end to end: job boards, scanner, matching, alerts, check history, health monitor, on-call pager, Claude diagnosis agent, MCP and the release path](docs/images/end-to-end-architecture.png)](docs/images/end-to-end-architecture.png)
+
+<sub>Source: [docs/diagrams/end-to-end-architecture.html](docs/diagrams/end-to-end-architecture.html), rendered to PNG with headless Chrome. Boxes marked NEW were added in December 2026.</sub>
+
+The goal is to be first to apply, never miss an offer, and never fail silently. One
+pass through the system, left to right:
+
+1. **Find.** The **scanner** runs one worker per job board. LinkedIn searches from every
+   account that share a location, contract and experience level are fetched with **one
+   shared, paced query** (`((java) OR (data) OR ...)`), so each search is refreshed about
+   every minute without tripping LinkedIn's rate limit. JobTeaser runs in its own Chromium,
+   driven over CDP. Every board has adaptive pacing: an HTTP 429 slows that board down, it
+   is never bypassed.
+2. **Match.** New listings go through title matching with synonyms (DevOps also finds SRE,
+   Java also finds Spring) in strong, possible and near tiers, then cross-board dedupe so
+   the same offer seen on two boards alerts once.
+3. **Alert.** Matches enter a **durable queue** and go out at once to each user's own
+   Telegram bot. Users' chats only ever get job offers, never service health.
+4. **Watch.** Every check of every board is written to the **check history** (result,
+   duration, error; 7 days in detail, 180 days hourly), visible under Monitoring > Check
+   history.
+5. **Page.** The **health monitor** reads that history. If the scanner stops, or LinkedIn,
+   JobTeaser or HelloWork has no successful check for 10 minutes, the **on-call pager**
+   sends an urgent push to the admin's phone through [ntfy](https://ntfy.sh), repeats every
+   5 minutes while it lasts, and sends "back to normal" on recovery. Known faults heal
+   themselves first: a dead worker is restarted, a stuck JobTeaser Chromium is recycled.
+6. **Diagnose.** When an incident opens, the **Claude diagnosis agent** sends one compact
+   bundle (the board's last 50 checks, its distinct errors, pacing and recent events) to
+   Claude Haiku with a fixed runbook. The cause, confidence, evidence and fix arrive on the
+   phone as a second message, a minute after the page. One call per incident, at most 20 a
+   day. Details: [docs/ONCALL.md](docs/ONCALL.md).
+7. **Ask.** Users open the dashboard in a browser, and Claude (desktop, web or phone) can
+   query the same data through the read-only **MCP endpoint** `/mcp`, signed in with
+   OAuth 2.1. See [AI agents (MCP)](#ai-agents-mcp).
+8. **Ship.** A pull request into `dev` is tested on GitHub's runners; the merge is checked
+   once more, promoted to `test`, `pre-prod` and `main` in one push, and deployed by a
+   self-hosted runner on the server (database backup, rollback images, health check),
+   live about 4 minutes after the merge. See [docs/CI_CD.md](docs/CI_CD.md).
+
+## Deployment
 
 ![Architecture: devices, Anthropic cloud, Cloudflare and the home server](docs/images/architecture.png)
 
@@ -112,7 +156,7 @@ treated as a successful search with zero results.
 
 | Source | Current status | Coverage and limits |
 | --- | --- | --- |
-| LinkedIn | Available | Public guest results; limited to the newest result page and a recent-date window. |
+| LinkedIn | Available | Public guest results. Searches that share location, contract and experience use one merged, paced query; a short recent window is read to its last page. |
 | HelloWork | Available | Public search results; currently reads the newest result page. |
 | Welcome to the Jungle | Available | Public search endpoint; returns a limited ranked result window. |
 | France Travail | Available | Public search; currently reads up to 20 results per check. |
