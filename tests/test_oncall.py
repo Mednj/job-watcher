@@ -243,10 +243,39 @@ async def test_diagnosis_is_sent_as_second_message(store, clock):
     await oncall.tick()
     await settle(oncall)
     assert [m["title"] for m in phone.messages] == [
-        "LinkedIn: no successful scan", "Diagnosis: LinkedIn: no successful scan",
+        "LinkedIn: no successful scan", "\U0001f916 Claude (on-call agent): LinkedIn alert",
     ]
-    assert phone.messages[1]["priority"] == 3
+    agent = phone.messages[1]
+    assert agent["priority"] == 3 and agent["tags"] == ["claude-agent"]
+    assert agent["message"].startswith("Hi, I looked into the LinkedIn alert.\nCause:")
     assert store.monitor_events()[0]["kind"] == "diagnosis"
+    await oncall.close()
+
+
+async def test_agent_greets_by_name_and_explains_a_missing_analysis(
+    store, clock, monkeypatch
+):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    search(store)
+    monitor, oncall, phone, _ = oncall_for(store, clock, oncall_name="Sam")
+
+    async def answer(store, monitor, incident, now=None):
+        return "What happened: LinkedIn refuses us.", None
+
+    oncall.diagnose = answer
+    await oncall._diagnosis("source:linkedin", incident())
+    assert phone.messages[-1]["message"].startswith("Hi Sam, I looked into the LinkedIn alert.")
+
+    async def empty(store, monitor, incident, now=None):
+        return None, "Claude returned an empty answer twice (stop reason: max_tokens)"
+
+    oncall.diagnose = empty
+    await oncall._diagnosis("source:linkedin", incident())
+    assert phone.messages[-1]["priority"] == 2
+    assert phone.messages[-1]["message"] == (
+        "I couldn't look into the LinkedIn alert this time: "
+        "Claude returned an empty answer twice (stop reason: max_tokens)."
+    )
     await oncall.close()
 
 
@@ -316,6 +345,8 @@ async def test_one_small_call_with_daily_cap(store, clock, monkeypatch):
     assert len(bundle) <= diagnosis.MAX_BUNDLE_CHARS
     assert "LAST" in bundle and "CHECKS OF linkedin" in bundle
     assert "test-placeholder" not in bundle
+    assert "local time (Europe/Paris)" in bundle and "UTC" not in bundle
+    assert "now 09:00:00 local time" in bundle  # 08:00 UTC is 09:00 in Paris in January.
     assert client.closed
 
     await diagnosis.diagnose(store, monitor, incident(), T0, lambda: client)

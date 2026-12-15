@@ -19,7 +19,6 @@ Safety limits:
 import logging
 import os
 import time
-from datetime import datetime, timezone
 
 from app.health import duration, local_now, source_name
 
@@ -62,12 +61,15 @@ worker or a stuck app; the app restarts workers itself, otherwise restart the wa
 - Every deploy restarts the app and the JobTeaser browser; failures in the first minutes \
 after a restart are expected.
 
-Answer in plain text, under 150 words, with exactly these lines:
-Cause: the most likely cause, in one sentence.
-Confidence: high, medium or low.
-Evidence: the two or three facts from the bundle that support it.
-Fix: what the owner should do now, or "wait" if it should recover by itself, and when \
-to worry. Name a concrete check or command when there is one.
+You are writing to the owner as their on-call teammate: first person ("I"), friendly \
+and direct, plain text, under 90 words, no greeting (the app adds it), exactly these \
+three lines:
+What happened: what broke and since when, in one sentence. Use the times as given \
+in the bundle (they are the owner's local time, HH:MM).
+My read: the most likely cause, then "high", "medium" or "low" confidence, and the one \
+or two facts from the bundle that support it.
+What I'd do: what the owner should do now, or "nothing for now" if it should recover by \
+itself, and when to worry. Name a concrete check or setting when there is one.
 Do not invent facts that are not in the bundle."""
 
 
@@ -99,8 +101,8 @@ def status(store, settings, now=None):
     }
 
 
-def _clock(moment):
-    return datetime.fromtimestamp(moment, timezone.utc).strftime("%H:%M:%S")
+def _clock(moment, zone="UTC"):
+    return local_now(zone, moment).strftime("%H:%M:%S")
 
 
 def _ago(moment, now):
@@ -112,12 +114,17 @@ def _ago(moment, now):
 def build_bundle(store, monitor, incident, now, max_chars=MAX_BUNDLE_CHARS):
     """Plain-text incident summary, at most `max_chars` characters."""
     source = incident.get("source")
+    zone = monitor.settings.timezone
+
+    def clock(moment):
+        return _clock(moment, zone)
+
     started = getattr(monitor.oncall, "started_at", None) if hasattr(monitor, "oncall") else None
     head = [
         "INCIDENT",
         f"what: {incident['title']}",
-        f"down for: {duration(now - incident['since'])} (since {_clock(incident['since'])} UTC); "
-        f"now {_clock(now)} UTC",
+        f"down for: {duration(now - incident['since'])} "
+        f"(since {clock(incident['since'])} local time); now {clock(now)} local time ({zone})",
         f"latest error: {incident.get('error') or 'none reported'}",
     ]
     if started:
@@ -131,7 +138,7 @@ def build_bundle(store, monitor, incident, now, max_chars=MAX_BUNDLE_CHARS):
         head.append(
             "open health incidents: "
             + ", ".join(
-                f"{source_name(key)} {value['kind']} since {_clock(value['since'])}"
+                f"{source_name(key)} {value['kind']} since {clock(value['since'])}"
                 for key, value in sorted(open_health.items())
             )
         )
@@ -178,7 +185,7 @@ def build_bundle(store, monitor, incident, now, max_chars=MAX_BUNDLE_CHARS):
         sections.append(
             "RECENT MONITORING EVENTS (newest first):\n"
             + "\n".join(
-                f"{_clock(event['created_at'])} {event['kind']}: {event['title']}"
+                f"{clock(event['created_at'])} {event['kind']}: {event['title']}"
                 for event in events
             )
         )
@@ -186,14 +193,14 @@ def build_bundle(store, monitor, incident, now, max_chars=MAX_BUNDLE_CHARS):
     checks_text = ""
     if source:
         lines = [
-            f"{_clock(row['at'])} p{row['page']} {row['outcome']}"
+            f"{clock(row['at'])} p{row['page']} {row['outcome']}"
             + (f" HTTP {row['status_code']}" if row["status_code"] else "")
             + (f" {round(row['duration_ms'])}ms" if row["duration_ms"] is not None else "")
             + (f" fetched {row['fetched']} new {row['new']}" if row["fetched"] is not None else "")
             + (f" | {str(row['error'])[:160]}" if row["error"] else "")
             for row in store.checks.recent(source, CHECKS_IN_BUNDLE)
         ]
-        header = f"LAST {len(lines)} CHECKS OF {source} (newest first, times UTC):"
+        header = f"LAST {len(lines)} CHECKS OF {source} (newest first, local times):"
         fixed = "\n\n".join(sections)
         room = max_chars - len(fixed) - len(header) - 4
         kept = []
