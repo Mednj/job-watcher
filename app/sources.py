@@ -1,4 +1,5 @@
 import asyncio
+import contextvars
 import re
 import time
 from email.utils import parsedate_to_datetime
@@ -32,6 +33,14 @@ class PageJobs(list):
         self.has_more = has_more
         self.next_offset = next_offset
 
+
+# LinkedIn's guest search ignores sortBy=DD: a 24 h window comes back in relevance
+# order, so a brand-new offer can sit on page 3. Asking only for the last few
+# minutes keeps the whole result set small enough to read completely. The monitor
+# sets this per scan (longer after an outage, 24 h for the periodic safety sweep).
+LINKEDIN_WINDOW = contextvars.ContextVar("linkedin_window", default=86400)
+# Windows up to this size are read to the last page; larger ones stop at seen offers.
+LINKEDIN_COMPLETE_WINDOW = 3600
 
 # Sources whose search results can be read beyond the first page.
 PAGINATED_SOURCES = ("linkedin", "hellowork", "francetravail")
@@ -132,7 +141,7 @@ def search_url(search: SearchInput, offset: int = 0) -> str:
             "keywords": keywords,
             "location": search.location,
             "sortBy": "DD",
-            "f_TPR": "r86400",
+            "f_TPR": f"r{max(60, min(86400, int(LINKEDIN_WINDOW.get())))}",
             "start": str(offset),
         }
         if search.experience != "any":
