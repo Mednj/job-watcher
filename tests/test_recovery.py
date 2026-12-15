@@ -315,8 +315,8 @@ async def test_stalled_checks_are_reported(store, clock):
     health.started_at = clock[0]
     clock[0] += 300
     assert await health.check() == []
-    # Overdue for two LinkedIn rounds (2 x 10 min) without any recorded error.
-    clock[0] += 1000
+    # Overdue for two LinkedIn rounds (2 x 30 min) without any recorded error.
+    clock[0] += 3400
     published = await health.check()
     assert kinds(published) == [("source_stalled", "linkedin")]
 

@@ -281,7 +281,8 @@ class Monitor:
             )
             complete = not getattr(page, "has_more", False)
             while not complete and len(pages) < max_pages:
-                await self.sleep(self.source_status("linkedin")["gap_seconds"])
+                # Pages of one round follow shortly; rounds keep the long gap.
+                await self.sleep(self.settings.linkedin_page_gap)
                 page_start = time.perf_counter()
                 try:
                     page = await self.fetcher(self.client, feed, page.next_offset)

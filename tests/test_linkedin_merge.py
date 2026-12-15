@@ -186,9 +186,9 @@ def test_single_search_url_still_uses_window():
 
 def test_budget_spreads_requests_evenly():
     settings = Settings()
-    assert settings.linkedin_budget == 6
+    assert settings.linkedin_budget == 2
     monitor = Monitor(Store(":memory:"), settings)
-    assert monitor.min_gap("linkedin") == 600
+    assert monitor.min_gap("linkedin") == 1800
     assert Monitor(Store(":memory:"), Settings(linkedin_budget=60)).min_gap("linkedin") == 60
 
 
@@ -201,7 +201,7 @@ async def test_blocks_in_a_row_wait_longer_each_time(store, clock):
             raise SourceError("Rate limited", None, status_code=429)
         return PageJobs([], [], False, None, [])
 
-    monitor = Monitor(store, Settings(), fetcher=fetcher)
+    monitor = Monitor(store, Settings(linkedin_budget=60), fetcher=fetcher)
     waits = []
     for _ in range(5):
         await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
