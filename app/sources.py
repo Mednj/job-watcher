@@ -9,7 +9,7 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.locations import is_french_location
-from app.models import Job, SearchInput
+from app.models import Job, SearchInput, normalize
 
 
 class SourceError(Exception):
@@ -209,14 +209,78 @@ async def fetch_jobs(client: httpx.AsyncClient, search: SearchInput, offset: int
 IT_QUERY = "informatique OR IT OR cloud OR devops OR data OR software OR cybersécurité"
 
 
-def merged_keywords(configs):
+# After a LinkedIn 429: wait 5 minutes, then 10, 20 and at most 30 (see Monitor).
+LINKEDIN_FIRST_BACKOFF = 300
+LINKEDIN_MAX_BACKOFF = 1800
+
+SENIOR_TITLE = re.compile(
+    r"(?<!\w)(?:senior|sr\.?|lead|principal|staff|head|manager|director|directeur|"
+    r"confirme|experimente|expert)(?!\w)"
+)
+JUNIOR_TITLE = re.compile(r"(?<!\w)(?:stage|stagiaire|internship|intern|pfe|alternance)(?!\w)")
+
+
+def _term(config, with_contract):
+    keywords = config.keywords.strip()
+    if keywords.casefold() == "it":
+        keywords = IT_QUERY
+    if with_contract and config.contract != "any":
+        keywords = f"{keywords} {config.contract}"
+    return f"({keywords})"
+
+
+def merged_keywords(configs, with_contract=False):
     """One LinkedIn query covering several searches: (a) OR (b) OR ..."""
     terms = []
     for config in configs:
-        keywords = config.keywords.strip()
-        if keywords.casefold() == "it":
-            keywords = IT_QUERY
-        term = f"({keywords})"
+        term = _term(config, with_contract)
         if term.casefold() not in (t.casefold() for t in terms):
             terms.append(term)
     return "(" + " OR ".join(terms) + ")" if len(terms) > 1 else terms[0][1:-1]
+
+
+def _same(values):
+    values = set(values)
+    return values.pop() if len(values) == 1 else None
+
+
+def linkedin_feed_query(configs):
+    """The single LinkedIn query that serves every search (the LinkedIn feed).
+
+    Keywords are joined with OR. A contract, location or experience level shared by
+    every search goes into the query as before; when searches differ, the contract
+    word stays inside that search's own OR term, the location widens to France and
+    the experience filter is dropped, and feed_accepts checks them on our side.
+    """
+    contract = _same(c.contract for c in configs)
+    location = _same(normalize(c.location) for c in configs)
+    experience = _same(c.experience for c in configs)
+    keywords = merged_keywords(configs, with_contract=contract is None)
+    if contract and contract != "any":
+        keywords = f"{keywords} {contract}"
+    return configs[0].model_copy(
+        update={
+            "keywords": keywords,
+            "contract": "any",
+            "location": configs[0].location if location else "France",
+            "experience": experience or "any",
+        }
+    )
+
+
+def feed_accepts(job, config, feed):
+    """Whether a listing from the shared LinkedIn query belongs to this search."""
+    if not job.match_tier(config):
+        return False
+    place = normalize(config.location)
+    if place not in ("france", normalize(feed.location)) and place not in normalize(
+        job.location
+    ):
+        return False
+    if feed.experience == "any" and config.experience != "any":
+        title = normalize(job.title)
+        if config.experience == "entry" and SENIOR_TITLE.search(title):
+            return False
+        if config.experience == "experienced" and JUNIOR_TITLE.search(title):
+            return False
+    return True

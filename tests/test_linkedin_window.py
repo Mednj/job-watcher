@@ -36,14 +36,14 @@ def test_window_is_short_normally_longer_after_outage_and_sweeps(store, clock):
     search = {"id": 1, "last_success": None}
     assert monitor.linkedin_window(search) == 86400  # never scanned: full day
     search["last_success"] = clock[0] - 30
-    assert monitor.linkedin_window(search) == 900
+    assert monitor.linkedin_window(search) == 300
     search["last_success"] = clock[0] - 3600  # an hour without success
-    assert monitor.linkedin_window(search) == 3900
+    assert monitor.linkedin_window(search) == 3720
     search["last_success"] = clock[0] - 30
     clock[0] += Settings().linkedin_sweep
     search["last_success"] = clock[0] - 30
     assert monitor.linkedin_window(search) == 86400  # periodic safety sweep
-    assert monitor.linkedin_window(search) == 900
+    assert monitor.linkedin_window(search) == 300
 
 
 async def test_short_window_is_read_to_the_last_page(store, clock):
@@ -77,4 +77,4 @@ async def test_short_window_is_read_to_the_last_page(store, clock):
     await monitor.scan(current)
     # Page 1 already holds a seen offer, yet the short window is read to its end.
     assert calls == [0, 10]
-    assert windows == [900, 900]
+    assert windows == [300, 300]
