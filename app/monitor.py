@@ -222,7 +222,7 @@ class Monitor:
         })
 
     def linkedin_429_delay(self, retry_after):
-        """Seconds to wait after a LinkedIn 429: 5, 10, 20, then 30 minutes.
+        """Seconds to wait after a LinkedIn 429: 10, 20, then 30 minutes.
 
         Retrying every 5 minutes kept LinkedIn's block going (check log, 2026-12-15),
         so each 429 in a row doubles the wait. A success resets the count.

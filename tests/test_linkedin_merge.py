@@ -186,9 +186,9 @@ def test_single_search_url_still_uses_window():
 
 def test_budget_spreads_requests_evenly():
     settings = Settings()
-    assert settings.linkedin_budget == 15
+    assert settings.linkedin_budget == 6
     monitor = Monitor(Store(":memory:"), settings)
-    assert monitor.min_gap("linkedin") == 240
+    assert monitor.min_gap("linkedin") == 600
     assert Monitor(Store(":memory:"), Settings(linkedin_budget=60)).min_gap("linkedin") == 60
 
 
@@ -207,7 +207,7 @@ async def test_blocks_in_a_row_wait_longer_each_time(store, clock):
         await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
         waits.append(round(store.source_ready_at("linkedin") - clock[0]))
         clock[0] = store.source_ready_at("linkedin")
-    assert waits == [300, 600, 1200, 1800, 1800]
+    assert waits == [600, 1200, 1800, 1800, 1800]
     outcome["fail"] = False
     await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
     assert monitor.linkedin_strikes == 0

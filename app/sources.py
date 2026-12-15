@@ -209,8 +209,8 @@ async def fetch_jobs(client: httpx.AsyncClient, search: SearchInput, offset: int
 IT_QUERY = "informatique OR IT OR cloud OR devops OR data OR software OR cybersécurité"
 
 
-# After a LinkedIn 429: wait 5 minutes, then 10, 20 and at most 30 (see Monitor).
-LINKEDIN_FIRST_BACKOFF = 300
+# After a LinkedIn 429: wait 10 minutes, then 20, then at most 30 (see Monitor).
+LINKEDIN_FIRST_BACKOFF = 600
 LINKEDIN_MAX_BACKOFF = 1800
 
 SENIOR_TITLE = re.compile(
