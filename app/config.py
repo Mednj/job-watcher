@@ -48,7 +48,7 @@ class Settings:
     ntfy_url: str = "https://ntfy.sh"
     ntfy_topic: str = ""
     page_after_seconds: float = 600
-    page_repeat_seconds: float = 300
+    page_repeat_seconds: float = 3600
     self_heal: bool = True
     # Optional dead man's switch: pinged every minute while healthy, so an outside
     # monitor can page when the whole server or app is down.
@@ -106,7 +106,7 @@ class Settings:
             ntfy_url=(os.getenv("NTFY_URL", "").strip() or "https://ntfy.sh").rstrip("/"),
             ntfy_topic=os.getenv("NTFY_TOPIC", "").strip(),
             page_after_seconds=max(60, float(os.getenv("PAGE_AFTER_MINUTES", "10")) * 60),
-            page_repeat_seconds=max(60, float(os.getenv("PAGE_REPEAT_MINUTES", "5")) * 60),
+            page_repeat_seconds=max(60, float(os.getenv("PAGE_REPEAT_MINUTES", "60")) * 60),
             self_heal=switch("SELF_HEAL"),
             heartbeat_url=os.getenv("HEARTBEAT_URL", "").strip(),
             diagnosis=switch("CLAUDE_DIAGNOSIS"),

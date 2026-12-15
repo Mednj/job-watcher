@@ -8,11 +8,13 @@ notification app, when scanning stops. Pages never go to users' Telegram chats.
 | Problem | Condition |
 | --- | --- |
 | Scanner stopped | A source worker died, or no board at all was checked for 10 min |
-| LinkedIn, JobTeaser or HelloWork down | No successful check for 10 min although checks were tried (all failed or were refused), or the health monitor reports the source stalled |
+| LinkedIn, JobTeaser or HelloWork down | No successful check for 10 min although checks were tried (all failed or were refused), or the health monitor reports the source stalled. LinkedIn, which runs one feed round every 30 min, pages after two missed rounds (60 min) |
 
 - A new problem pages at once with urgent priority (loud, even in Do Not Disturb if you allow ntfy to override it).
-- While anything is still down, one combined reminder every 5 min.
-- Recovery sends a quiet "Back to normal" message.
+- Each problem pages at most once an hour (`PAGE_REPEAT_MINUTES`, 60), even if it recovers and fails again in between: a repeat failure within the hour is only recorded under Events.
+- While anything is still down, one combined "Still down" reminder an hour.
+- Claude's analysis follows the first page actually sent for an incident.
+- Recovery sends a quiet "Back to normal" message, only for a problem that rang the phone.
 - Each step is also listed under Events on the Monitoring page.
 - The first 10 min after a restart or deploy never page.
 
@@ -58,7 +60,7 @@ stop reason and token usage (never the text).
 
 ## Settings
 
-`PAGING`, `NTFY_URL`, `NTFY_TOPIC`, `PAGE_AFTER_MINUTES` (10), `PAGE_REPEAT_MINUTES` (5),
+`PAGING`, `NTFY_URL`, `NTFY_TOPIC`, `PAGE_AFTER_MINUTES` (10), `PAGE_REPEAT_MINUTES` (60),
 `SELF_HEAL`, `HEARTBEAT_URL`, `CLAUDE_DIAGNOSIS`, `DIAGNOSIS_MODEL` (claude-haiku-5-5),
 `DIAGNOSIS_DAILY_CAP` (20), `ONCALL_NAME`. See `.env.example`.
 

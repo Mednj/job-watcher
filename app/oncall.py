@@ -11,7 +11,8 @@ random topic, never to users' Telegram chats. Conditions:
 
 A new incident pages at once (urgent priority), tries the known self-healing action,
 and asks Claude once for a diagnosis, sent as a second message. While anything stays
-down, one combined reminder is sent every `page_repeat_seconds` (5 min). A recovery
+down, one combined reminder is sent every `page_repeat_seconds` (1 h), and the same
+problem never pages twice within that hour, even if it recovers in between. A recovery
 sends a quiet message. Every step is also written to the Monitoring page's events.
 """
 
@@ -31,6 +32,7 @@ logger = logging.getLogger(__name__)
 
 BIG_THREE = ("linkedin", "jobteaser", "hellowork")
 STATE_KEY = "oncall_incidents"
+LAST_PAGED_KEY = "oncall_last_paged"
 TOPIC_KEY = "ntfy_topic"
 # ntfy.sh limits anonymous publishers; stay well below whatever the quota is.
 DAILY_PUSH_LIMIT = 200
@@ -156,6 +158,18 @@ class OnCall:
                 )
         return sources
 
+    def page_after(self, source=None):
+        """How long without a successful check before paging.
+
+        The LinkedIn feed runs one round every 3600 / LINKEDIN_HOURLY_BUDGET seconds
+        (30 min): it pages after two missed rounds, not after one refused request.
+        """
+        limit = self.settings.page_after_seconds
+        settings = self.settings
+        if source == "linkedin" and getattr(settings, "linkedin_merge", False):
+            limit = max(limit, 2 * 3600 / max(1, settings.linkedin_budget))
+        return limit
+
     def problems(self, now):
         """Current page-worthy problems, keyed `scanner` or `source:<name>`."""
         limit = self.settings.page_after_seconds
@@ -188,6 +202,7 @@ class OnCall:
         for source in BIG_THREE:
             if source not in watched:
                 continue
+            limit = self.page_after(source)
             last_ok = db.execute(
                 "SELECT MAX(at) FROM source_checks WHERE source=? AND outcome='ok'", (source,)
             ).fetchone()[0] or 0
@@ -246,13 +261,27 @@ class OnCall:
 
     # ---- main loop step ------------------------------------------------------------
 
+    def last_paged(self):
+        try:
+            return json.loads(self.store.get_state(LAST_PAGED_KEY, "{}") or "{}")
+        except ValueError:
+            return {}
+
     async def tick(self, now=None):
-        """Called every minute by the health loop."""
+        """Called every minute by the health loop.
+
+        Each problem pages at most once per `page_repeat_seconds` (1 h), counting pages
+        from earlier incidents of the same problem, so a flapping source cannot ring
+        the phone again and again. A problem still open after that gets one combined
+        "Still down" reminder. Claude's diagnosis follows the first page actually sent.
+        """
         now = time.time() if now is None else now
         if not self.settings.paging:
             return
+        quiet = self.settings.page_repeat_seconds
         problems = self.problems(now)
         incidents = self.incidents()
+        paged = self.last_paged()
 
         for key, problem in sorted(problems.items()):
             if key in incidents:
@@ -264,15 +293,18 @@ class OnCall:
             except Exception:  # noqa: BLE001
                 logger.error("Self-healing failed; incident=%s", key)
                 healed = "self-healing failed with an unexpected error"
+            silent = now - paged.get(key, 0) < quiet
             incident = {
                 "title": problem["title"],
                 "source": problem.get("source"),
                 "since": problem["since"],
                 "error": problem["error"],
                 "opened_at": now,
-                "last_page": now,
-                "pages": 1,
+                # A silent incident pages once the hour since the last page is over.
+                "last_page": paged.get(key, now) if silent else now,
+                "pages": 0 if silent else 1,
                 "healed": healed,
+                "diagnosed": not silent,
             }
             incidents[key] = incident
             detail = (
@@ -281,16 +313,20 @@ class OnCall:
             )
             await self.monitor.health.publish({
                 "kind": "page_opened", "severity": "critical", "source": problem.get("source"),
-                "title": f"Paged: {problem['title']}", "detail": detail,
-                "data": {"key": key},
+                "title": ("Not paged (paged less than an hour ago): " if silent else "Paged: ")
+                + problem["title"],
+                "detail": detail,
+                "data": {"key": key, "silent": silent},
             })
-            await self.push(problem["title"], detail, URGENT, ("rotating_light",), now)
-            self._start_diagnosis(key, dict(incident))
+            if not silent:
+                paged[key] = now
+                await self.push(problem["title"], detail, URGENT, ("rotating_light",), now)
+                self._start_diagnosis(key, dict(incident))
 
         due = [
             (key, incident) for key, incident in incidents.items()
             if key in problems and incident["opened_at"] != now
-            and now - incident["last_page"] >= self.settings.page_repeat_seconds
+            and now - incident["last_page"] >= quiet
         ]
         if due:
             lines = [
@@ -303,9 +339,13 @@ class OnCall:
                 else f"Still down: {len(due)} problems"
             )
             await self.push(title, "\n".join(lines), URGENT, ("rotating_light",), now)
-            for _, incident in due:
+            for key, incident in due:
                 incident["last_page"] = now
                 incident["pages"] += 1
+                paged[key] = now
+                if not incident.get("diagnosed", True):
+                    incident["diagnosed"] = True
+                    self._start_diagnosis(key, dict(incident))
 
         for key in [key for key in incidents if key not in problems]:
             incident = incidents.pop(key)
@@ -315,11 +355,16 @@ class OnCall:
                 "title": f"Resolved: {incident['title']}", "detail": detail,
                 "data": {"key": key, "pages": incident["pages"]},
             })
-            await self.push(
-                f"Back to normal: {incident['title'].split(':')[0]}", detail, LOW,
-                ("white_check_mark",), now,
-            )
+            if incident["pages"]:
+                # Only a problem that rang the phone gets a (quiet) all-clear.
+                await self.push(
+                    f"Back to normal: {incident['title'].split(':')[0]}", detail, LOW,
+                    ("white_check_mark",), now,
+                )
         self.save(incidents)
+        self.store.set_state(LAST_PAGED_KEY, json.dumps(
+            {key: at for key, at in paged.items() if now - at < 86400}
+        ))
 
         if not problems and self.settings.heartbeat_url:
             await self.heartbeat()
