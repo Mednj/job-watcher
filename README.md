@@ -67,9 +67,9 @@ job before another candidate or captures every listing on a site.
 
 ## End-to-end architecture
 
-[![Job Watcher end to end: job boards, scanner, matching, alerts, check history, health monitor, on-call pager, Claude diagnosis agent, MCP and the release path](docs/images/end-to-end-architecture.png)](docs/images/end-to-end-architecture.png)
+[![Job Watcher end to end: job boards, scanner, matching, alerts, check history, health monitor, on-call pager, Claude diagnosis agent, MCP and the release path](docs/images/end-to-end-architecture.webp)](docs/images/end-to-end-architecture.png)
 
-<sub>Source: [docs/diagrams/end-to-end-architecture.html](docs/diagrams/end-to-end-architecture.html), rendered to PNG with headless Chrome. Boxes marked NEW were added in December 2026.</sub>
+<sub>Source: [docs/diagrams/end-to-end-architecture.html](docs/diagrams/end-to-end-architecture.html), rendered with headless Chrome (animated WebP; click for the still PNG). Boxes marked NEW were added in December 2026.</sub>
 
 The goal is to be first to apply, never miss an offer, and never fail silently. One
 pass through the system, left to right:
