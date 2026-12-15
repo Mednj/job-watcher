@@ -275,7 +275,8 @@
           <p class="footnote">
             Checks default to every 60 seconds. Requests to the same platform
             are spaced apart; cooldowns and multiple searches can increase the
-            actual interval.
+            actual interval. LinkedIn runs on its own shared schedule (about
+            every 4 minutes for all searches) to avoid being blocked.
           </p>
         </section>
         <section class="page" id="page-performance">
@@ -871,6 +872,12 @@
             </select></label
           >
         </div>
+        <p class="info-note compact" id="linkedin-schedule-note" hidden>
+          LinkedIn ignores this interval. To avoid being blocked, the app checks
+          LinkedIn on its own schedule: one shared query for every search, about
+          every 4 minutes, then sorts the offers into each search. A full 24-hour
+          re-check runs every hour so nothing is missed.
+        </p>
         <label
           >Exclude keywords <span class="muted">(optional)</span
           ><input id="search-exclusions" placeholder="senior, lead, manager"

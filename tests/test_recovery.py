@@ -58,7 +58,7 @@ class Board:
 
 
 def monitor_for(store, fetcher, **settings):
-    monitor = Monitor(store, Settings(**settings), fetcher=fetcher)
+    monitor = Monitor(store, Settings(**{"linkedin_budget": 180, **settings}), fetcher=fetcher)
 
     async def no_wait(seconds):
         monitor.waits.append(seconds)
@@ -111,7 +111,7 @@ async def test_catch_up_reads_pages_until_already_seen_offers(store, clock):
     keys = {row["key"] for row in store.jobs(limit=500)}
     assert {f"linkedin:{n}" for n in range(61, 86)} <= keys
     # Extra pages wait for the normal source gap.
-    assert monitor.waits == [Settings().linkedin_gap] * 2
+    assert monitor.waits == [Settings(linkedin_budget=180).linkedin_gap] * 2
 
 
 async def test_catch_up_is_capped(store, clock):

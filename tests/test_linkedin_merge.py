@@ -5,7 +5,15 @@ import pytest
 from app.config import Settings
 from app.models import Job, SearchInput
 from app.monitor import Monitor
-from app.sources import LINKEDIN_WINDOW, PageJobs, SourceError, merged_keywords, search_url
+from app.sources import (
+    LINKEDIN_WINDOW,
+    PageJobs,
+    SourceError,
+    feed_accepts,
+    linkedin_feed_query,
+    merged_keywords,
+    search_url,
+)
 from app.store import Store
 
 
@@ -45,17 +53,51 @@ def test_merged_keywords_dedupes_and_expands_it():
     assert "informatique OR IT" in merged_keywords([configs[0], it])
 
 
-def test_group_spans_accounts_but_not_locations_or_contracts(store):
+def test_feed_spans_every_account_location_and_contract(store):
     alice = store.add_user("alice", "alice-test-password")
     first = add(store, "java")
     second = add(store, "data", user_id=alice["id"])
-    add(store, "cloud", location="Lyon")
-    add(store, "devops", contract="Stage")
+    third = add(store, "cloud", location="Lyon")
+    fourth = add(store, "devops", contract="Stage")
     monitor = Monitor(store, Settings())
     group = monitor.linkedin_group(store.search(first["id"]))
-    assert [s["id"] for s in group] == [first["id"], second["id"]]
+    assert [s["id"] for s in group] == [first["id"], second["id"], third["id"], fourth["id"]]
     assert Monitor(store, Settings(linkedin_merge=False)).linkedin_group(first) == []
     assert len(Monitor(store, Settings(linkedin_merge_max=1)).linkedin_group(first)) == 1
+
+
+def test_feed_query_keeps_shared_filters_and_moves_different_ones_into_terms():
+    same = [
+        SearchInput(name="a", source="linkedin", keywords="java", contract="Stage"),
+        SearchInput(name="b", source="linkedin", keywords="data", contract="Stage"),
+    ]
+    query = linkedin_feed_query(same)
+    assert query.keywords == "((java) OR (data)) Stage"
+    assert (query.contract, query.location, query.experience) == ("any", "France", "any")
+    mixed = [
+        SearchInput(name="a", source="linkedin", keywords="java", contract="Stage"),
+        SearchInput(
+            name="b", source="linkedin", keywords="data", location="Lyon", experience="entry"
+        ),
+    ]
+    query = linkedin_feed_query(mixed)
+    assert query.keywords == "((java Stage) OR (data))"
+    assert (query.location, query.experience) == ("France", "any")
+    assert "keywords=%28%28java+Stage%29+OR+%28data%29%29" in search_url(query)
+
+
+def test_feed_filters_city_and_experience_on_our_side():
+    feed = SearchInput(name="feed", source="linkedin", keywords="data")
+    lyon = SearchInput(
+        name="b", source="linkedin", keywords="data", location="Lyon", experience="entry"
+    )
+    assert feed_accepts(
+        Job("linkedin", "1", "Data analyst", "Acme", "Lyon, Auvergne-Rhône-Alpes", "u"), lyon, feed
+    )
+    assert not feed_accepts(job(2, "Data analyst"), lyon, feed)  # Paris
+    senior = Job("linkedin", "3", "Senior data engineer", "Acme", "Lyon, France", "u")
+    assert not feed_accepts(senior, lyon, feed)
+    assert feed_accepts(senior, feed, feed)
 
 
 async def test_one_request_serves_every_search_with_its_own_matches(store, clock):
@@ -140,3 +182,73 @@ def test_single_search_url_still_uses_window():
         assert "f_TPR=r900" in search_url(search)
     finally:
         LINKEDIN_WINDOW.reset(token)
+
+
+def test_budget_spreads_requests_evenly():
+    settings = Settings()
+    assert settings.linkedin_budget == 15
+    monitor = Monitor(Store(":memory:"), settings)
+    assert monitor.min_gap("linkedin") == 240
+    assert Monitor(Store(":memory:"), Settings(linkedin_budget=60)).min_gap("linkedin") == 60
+
+
+async def test_blocks_in_a_row_wait_longer_each_time(store, clock):
+    java = add(store, "java")
+    outcome = {"fail": True}
+
+    async def fetcher(client, config, offset=0):
+        if outcome["fail"]:
+            raise SourceError("Rate limited", None, status_code=429)
+        return PageJobs([], [], False, None, [])
+
+    monitor = Monitor(store, Settings(), fetcher=fetcher)
+    waits = []
+    for _ in range(5):
+        await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
+        waits.append(round(store.source_ready_at("linkedin") - clock[0]))
+        clock[0] = store.source_ready_at("linkedin")
+    assert waits == [300, 600, 1200, 1800, 1800]
+    outcome["fail"] = False
+    await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
+    assert monitor.linkedin_strikes == 0
+
+
+async def test_a_lost_page_is_asked_for_again(store, clock):
+    java = add(store, "java")
+
+    async def first_page_then_block(client, config, offset=0):
+        if offset:
+            raise SourceError("Rate limited", None, status_code=429)
+        return PageJobs([], ["linkedin:1"], True, 10, [job(1, "Java dev")])
+
+    monitor = Monitor(store, Settings(), fetcher=first_page_then_block)
+    monitor.sleep = _no_sleep
+    monitor.feed_covered_at = clock[0] - 200
+    monitor.last_sweep = {"feed": clock[0]}
+    await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
+    assert monitor.feed_covered_at == clock[0] - 200
+    clock[0] += 400
+    assert monitor.feed_window([store.search(java["id"])], clock[0]) == (720, False)
+
+
+async def test_sweep_reports_offers_the_feed_missed(store, clock):
+    java = add(store, "java")
+    events = []
+    listings = [job(1, "Java dev")]
+
+    async def fetcher(client, config, offset=0):
+        return PageJobs([], [j.key for j in listings], False, None, list(listings))
+
+    monitor = Monitor(store, Settings(), fetcher=fetcher)
+
+    async def publish(event):
+        events.append(event)
+
+    monitor.health.publish = publish
+    await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))  # baseline
+    assert events == []
+    listings.append(job(2, "Java backend"))
+    clock[0] += Settings().linkedin_sweep
+    await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
+    assert [e["kind"] for e in events] == ["linkedin_sweep_missed"]
+    assert events[0]["data"]["keys"] == ["linkedin:2"]

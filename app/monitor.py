@@ -9,15 +9,18 @@ from app.checklog import classify
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
 from app.health import HealthReporter
-from app.models import SOURCES, SearchInput, normalize
+from app.models import SOURCES, SearchInput
 from app.oncall import OnCall
 from app.pacing import recovered, restricted
 from app.sources import (
     LINKEDIN_COMPLETE_WINDOW,
+    LINKEDIN_FIRST_BACKOFF,
+    LINKEDIN_MAX_BACKOFF,
     LINKEDIN_WINDOW,
     SourceError,
+    feed_accepts,
     fetch_jobs,
-    merged_keywords,
+    linkedin_feed_query,
 )
 from app.store import Store
 from app.telegram import (
@@ -50,6 +53,9 @@ class Monitor:
         self.source_tasks = {}
         self.sleep = asyncio.sleep
         self.last_sweep = {}
+        # LinkedIn feed: end of the last fully read window, and 429s in a row.
+        self.feed_covered_at = None
+        self.linkedin_strikes = 0
 
     async def start(self):
         self.client = httpx.AsyncClient(
@@ -105,6 +111,8 @@ class Monitor:
             jobs = await self.fetcher(self.client, config)
             elapsed = (time.perf_counter() - start) * 1000
             new = self.store.record_scan(search["id"], config, jobs, elapsed)
+            if config.source == "linkedin":
+                self.linkedin_strikes = 0
             self.store.checks.record(
                 config.source, "ok", search_id=search["id"], duration_ms=elapsed,
                 fetched=len(jobs), new=new,
@@ -133,7 +141,7 @@ class Monitor:
             current = self.store.search(search["id"])
             retry_after = exc.retry_after
             if config.source == "linkedin" and exc.status_code == 429:
-                retry_after = max(1, retry_after if retry_after is not None else 300)
+                retry_after = self.linkedin_429_delay(retry_after)
             delay = max(retry_after or 0, config.interval_seconds * 2)
             if (
                 current
@@ -181,92 +189,156 @@ class Monitor:
             )
 
     def linkedin_group(self, chosen):
-        """Enabled LinkedIn searches (any account) that one merged query can serve.
+        """Every enabled LinkedIn search, from every account: the LinkedIn feed.
 
-        LinkedIn already filters only roughly; every search keeps only the listings
-        its own title matching accepts, so merging keywords loses nothing as long as
-        the merged window is read completely (see scan_group).
+        One shared query serves them all; each search keeps only the listings its own
+        keywords, contract, city and experience accept (feed_accepts). Searches over
+        `linkedin_merge_max` wait for the next round.
         """
         if not self.settings.linkedin_merge:
             return []
-
-        def key(search):
-            return (
-                normalize(search.get("location") or "France"),
-                search.get("contract") or "any",
-                search.get("experience") or "any",
-            )
-
         group = [
             s
             for s in self.store.searches_for_source("linkedin")
-            if s["source"] == "linkedin" and s["enabled"] and key(s) == key(chosen)
+            if s["source"] == "linkedin" and s["enabled"]
         ]
         group.sort(key=lambda s: (s["id"] != chosen["id"], s["next_check"], s["id"]))
         return group[: self.settings.linkedin_merge_max]
 
+    async def report_sweep_misses(self, keys, window_seconds):
+        """The 24 h sweep found offers the short windows never returned: log it."""
+        logger.warning("LinkedIn sweep found %s offers the feed missed", len(keys))
+        self.store.checks.record(
+            "linkedin", "ok", error=f"sweep found {len(keys)} missed: {', '.join(keys[:10])}"
+        )
+        await self.health.publish({
+            "kind": "linkedin_sweep_missed",
+            "severity": "warning",
+            "source": "linkedin",
+            "title": f"LinkedIn sweep found {len(keys)} offer(s) the fast checks missed",
+            "detail": "They were alerted now. If this repeats, the short window or the "
+            "request budget is too tight.",
+            "data": {"keys": keys[:50], "window_seconds": window_seconds},
+        })
+
+    def linkedin_429_delay(self, retry_after):
+        """Seconds to wait after a LinkedIn 429: 5, 10, 20, then 30 minutes.
+
+        Retrying every 5 minutes kept LinkedIn's block going (check log, 2026-12-15),
+        so each 429 in a row doubles the wait. A success resets the count.
+        """
+        self.linkedin_strikes += 1
+        backoff = min(
+            LINKEDIN_MAX_BACKOFF, LINKEDIN_FIRST_BACKOFF * 2 ** (self.linkedin_strikes - 1)
+        )
+        return max(1, retry_after or 0, backoff)
+
+    def feed_window(self, members, now):
+        """(seconds, sweep) for the next shared LinkedIn query.
+
+        The window covers everything since the last fully read window plus a 2 minute
+        overlap, never less than `linkedin_window`. It therefore follows the request
+        pace by itself, and stretches after a block or a failed page. Every
+        `linkedin_sweep` seconds, or when nothing is known, a 24 h sweep runs instead.
+        """
+        covered = self.feed_covered_at
+        if covered is None:
+            known = [m.get("last_success") for m in members]
+            covered = min(known) if known and all(known) else None
+        last_sweep = self.last_sweep.setdefault("feed", now)
+        if covered is None or now - last_sweep >= self.settings.linkedin_sweep:
+            return 86400, True
+        return int(min(86400, max(self.settings.linkedin_window, now - covered + 120))), False
+
     async def scan_group(self, members):
-        """One LinkedIn query for several searches, then each keeps its own matches."""
-        configs = [
-            SearchInput.model_validate(m).for_source("linkedin") for m in members
-        ]
-        merged = configs[0].model_copy(update={"keywords": merged_keywords(configs)})
-        window_seconds = max(self.linkedin_window(m) for m in members)
+        """The LinkedIn feed: one query for every LinkedIn search, filtered here.
+
+        Keywords are joined with OR (see linkedin_feed_query); contract, city and
+        experience that differ between searches are checked on our side by
+        feed_accepts. A short window is read to its last page because LinkedIn
+        orders results by relevance, not date. The sweep reads up to
+        `linkedin_sweep_pages` pages of the last 24 h and reports any offer the short
+        windows missed.
+        """
+        configs = [SearchInput.model_validate(m).for_source("linkedin") for m in members]
+        feed = linkedin_feed_query(configs)
+        now = time.time()
+        window_seconds, sweep = self.feed_window(members, now)
+        if sweep:
+            self.last_sweep["feed"] = now
         token = LINKEDIN_WINDOW.set(window_seconds)
-        complete = window_seconds <= LINKEDIN_COMPLETE_WINDOW
+        max_pages = self.settings.linkedin_sweep_pages if sweep else self.settings.max_pages
         ids = [m["id"] for m in members]
+        note = f"{'sweep' if sweep else 'feed'} {window_seconds}s {ids}"
         start = time.perf_counter()
-        pages = []
+        pages, complete = [], False
         try:
-            page = await self.fetcher(self.client, merged)
+            page = await self.fetcher(self.client, feed)
             pages.append(page)
             self.store.checks.record(
                 "linkedin", "ok", duration_ms=(time.perf_counter() - start) * 1000,
-                fetched=len(getattr(page, "candidates", page)), error=f"merged {ids}",
+                fetched=len(getattr(page, "candidates", page)), error=note,
             )
-            # A short window is small but unordered: read all of it. A long one (sweep,
-            # after an outage) stops once every search has already seen a listing.
-            while getattr(page, "has_more", False) and len(pages) < self.settings.max_pages:
-                if not complete and all(
-                    self.store.seen_any(m["id"], "linkedin", page.raw_keys) for m in members
-                ):
-                    break
+            complete = not getattr(page, "has_more", False)
+            while not complete and len(pages) < max_pages:
                 await self.sleep(self.source_status("linkedin")["gap_seconds"])
                 page_start = time.perf_counter()
                 try:
-                    page = await self.fetcher(self.client, merged, page.next_offset)
+                    page = await self.fetcher(self.client, feed, page.next_offset)
                 except SourceError as exc:
                     self.store.checks.record(
                         "linkedin", classify(exc.status_code, str(exc)),
-                        page=len(pages) + 1, status_code=exc.status_code, error=str(exc),
+                        page=len(pages) + 1, status_code=exc.status_code,
+                        error=f"{exc} ({note})",
                         duration_ms=(time.perf_counter() - page_start) * 1000,
                     )
-                    if exc.retry_after:
+                    if exc.status_code == 429:
+                        delay = self.linkedin_429_delay(exc.retry_after)
+                        self.restrict_source("linkedin", exc, delay)
+                    elif exc.retry_after:
                         self.restrict_source("linkedin", exc, max(1, exc.retry_after))
                     break
                 if not page.raw_keys or set(page.raw_keys) <= {
                     k for p in pages for k in p.raw_keys
                 }:
+                    complete = True
                     break
                 pages.append(page)
                 self.store.checks.record(
                     "linkedin", "ok", page=len(pages),
                     duration_ms=(time.perf_counter() - page_start) * 1000,
-                    fetched=len(getattr(page, "candidates", page)), error=f"merged {ids}",
+                    fetched=len(getattr(page, "candidates", page)), error=note,
                 )
+                complete = not getattr(page, "has_more", False)
             elapsed = (time.perf_counter() - start) * 1000
-            candidates = {
-                job.key: job for p in pages for job in getattr(p, "candidates", p)
-            }
+            candidates = {job.key: job for p in pages for job in getattr(p, "candidates", p)}
             raw_keys = [k for p in pages for k in getattr(p, "raw_keys", ())]
-            found = 0
+            found, new_keys = 0, set()
             for member, config in zip(members, configs):
-                matched = [job for job in candidates.values() if job.match_tier(config)]
+                was_known = member.get("last_success")
+                matched = [
+                    job for job in candidates.values() if feed_accepts(job, config, feed)
+                ]
+                if sweep and was_known:
+                    fresh = [
+                        job.key for job in matched
+                        if not self.store.seen_any(member["id"], "linkedin", [job.key])
+                    ]
+                    new_keys.update(fresh)
                 found += self.store.record_scan(member["id"], config, matched, elapsed)
                 if raw_keys:
                     self.store.mark_seen(member["id"], "linkedin", raw_keys)
             if found:
                 self.wake_delivery.set()
+            # Only a fully read window moves the start of the next one forward; a page
+            # lost to a 429 is asked for again. A sweep reads only part of its 24 h.
+            if complete and not sweep:
+                self.feed_covered_at = now
+            elif sweep and self.feed_covered_at is None and complete:
+                self.feed_covered_at = now
+            if sweep and new_keys:
+                await self.report_sweep_misses(sorted(new_keys), window_seconds)
+            self.linkedin_strikes = 0
             minimum = self.min_gap("linkedin")
             pacing = self.store.source_pacing("linkedin", minimum)
             if pacing["cooldown_until"] <= time.time():
@@ -275,12 +347,12 @@ class Monitor:
         except SourceError as exc:
             self.store.checks.record(
                 "linkedin", classify(exc.status_code, str(exc)), status_code=exc.status_code,
-                error=f"{exc} (merged {ids})",
+                error=f"{exc} ({note})",
                 duration_ms=(time.perf_counter() - start) * 1000,
             )
             retry_after = exc.retry_after
             if exc.status_code == 429:
-                retry_after = max(1, retry_after if retry_after is not None else 300)
+                retry_after = self.linkedin_429_delay(retry_after)
             delay = 0
             for member in members:
                 delay = max(
@@ -292,9 +364,9 @@ class Monitor:
             if exc.status_code != 429:
                 self.reset_recovery("linkedin")
         except Exception as exc:
-            logger.error("Unexpected merged LinkedIn error; searches=%s", ids)
+            logger.error("Unexpected LinkedIn feed error; searches=%s", ids)
             self.store.checks.record(
-                "linkedin", "error", error=f"Unexpected {type(exc).__name__} (merged {ids})",
+                "linkedin", "error", error=f"Unexpected {type(exc).__name__} ({note})",
                 duration_ms=(time.perf_counter() - start) * 1000,
             )
             self.reset_recovery("linkedin")
@@ -328,15 +400,17 @@ class Monitor:
         if not last_ok or now - last_sweep >= self.settings.linkedin_sweep:
             self.last_sweep[search["id"]] = now
             return 86400
-        missed = now - last_ok
-        if missed + 120 <= base:
-            return base
-        return int(min(86400, missed + 300))
+        return int(min(86400, max(base, now - last_ok + 120)))
 
     def min_gap(self, source):
         """Normal pace of a source: the shared gap, or a slower floor where needed."""
         if source == "linkedin":
-            return max(self.settings.source_gap, self.settings.linkedin_gap)
+            # Spread a fixed hourly budget evenly: LinkedIn blocks bursts, not just rates.
+            return max(
+                self.settings.source_gap,
+                self.settings.linkedin_gap,
+                3600 / self.settings.linkedin_budget,
+            )
         if EMPLOYERS.get(source, {}).get("kind") == "workday":
             return max(self.settings.source_gap, self.settings.workday_gap)
         return self.settings.source_gap
@@ -448,7 +522,7 @@ class Monitor:
                 if candidates and self.source_status(source)["next_request"] <= now:
                     chosen = min(candidates, key=lambda s: (s["next_check"], s["id"]))
                     group = self.linkedin_group(chosen) if source == "linkedin" else []
-                    if len(group) > 1:
+                    if group:
                         await self.scan_group(group)
                     else:
                         await self.scan(chosen)

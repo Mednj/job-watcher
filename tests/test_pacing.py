@@ -44,7 +44,7 @@ async def test_rate_limit_is_shared_persistent_and_manual_check_cannot_bypass(st
     async def rate_limited(client, config):
         raise SourceError("Rate limited", 600, status_code=429)
 
-    monitor = Monitor(store, Settings(), fetcher=rate_limited)
+    monitor = Monitor(store, Settings(linkedin_budget=180), fetcher=rate_limited)
     await monitor.scan(first)
     assert monitor.source_status("linkedin")["gap_seconds"] == 40
     assert monitor.source_status("linkedin")["cooldown_until"] == clock[0] + 600
@@ -56,7 +56,7 @@ async def test_rate_limit_is_shared_persistent_and_manual_check_cannot_bypass(st
     # A restarted monitor and connection keep both the cooldown and pacing.
     path = store.db.execute("PRAGMA database_list").fetchone()[2]
     restarted_store = Store(path)
-    restarted = Monitor(restarted_store, Settings(), fetcher=rate_limited)
+    restarted = Monitor(restarted_store, Settings(linkedin_budget=180), fetcher=rate_limited)
     assert restarted.source_status("linkedin") == monitor.source_status("linkedin")
 
     calls = []
@@ -80,7 +80,7 @@ async def test_repeated_limits_cap_gap_and_recovery_requires_consecutive_success
     async def rate_limited(client, config):
         raise SourceError("Rate limited", 300, status_code=429)
 
-    monitor = Monitor(store, Settings(), fetcher=rate_limited)
+    monitor = Monitor(store, Settings(linkedin_budget=180), fetcher=rate_limited)
     for expected in (40, 80, 120, 120):
         await monitor.scan(search)
         assert monitor.source_status("linkedin")["gap_seconds"] == expected
@@ -126,7 +126,7 @@ async def test_fair_scheduling_uses_shared_gap_after_cooldown(store, clock, monk
         calls.append(clock[0])
         return []
 
-    monitor = Monitor(store, Settings(linkedin_merge=False), fetcher=success)
+    monitor = Monitor(store, Settings(linkedin_budget=180, linkedin_merge=False), fetcher=success)
     ticks = iter((299, 1, 59, 1))
 
     async def tick(seconds):
@@ -151,7 +151,7 @@ async def test_existing_longer_cooldown_and_custom_minimum_are_preserved(store, 
     async def limited(client, config):
         raise SourceError("Rate limited", 60, status_code=429)
 
-    monitor = Monitor(store, Settings(source_gap=180), fetcher=limited)
+    monitor = Monitor(store, Settings(linkedin_budget=180, source_gap=180), fetcher=limited)
     await monitor.scan(search)
     assert monitor.source_status("linkedin")["gap_seconds"] == 180
     assert monitor.source_status("linkedin")["next_request"] == clock[0] + 900
@@ -186,7 +186,11 @@ def test_additive_migration_keeps_existing_source_cooldown(tmp_path):
 
 
 def test_status_exposes_pacing_without_other_accounts_searches(tmp_path, clock):
-    settings = Settings(database=str(tmp_path / "api.sqlite3"), access_token="pacing-test-only")
+    settings = Settings(
+        linkedin_budget=180,
+        database=str(tmp_path / "api.sqlite3"),
+        access_token="pacing-test-only",
+    )
     app = create_app(settings, run_monitor=False)
     with TestClient(app) as client:
         store = app.state.store
@@ -211,7 +215,7 @@ async def test_career_sites_slow_down_after_429_and_recover(store, clock):
     async def rate_limited(client, config):
         raise SourceError("PwC access restricted (HTTP 429)", 300, status_code=429)
 
-    monitor = Monitor(store, Settings(), fetcher=rate_limited)
+    monitor = Monitor(store, Settings(linkedin_budget=180), fetcher=rate_limited)
     # Workday boards start slower than the shared 15 s gap.
     assert monitor.source_status("pwc")["gap_seconds"] == 30
     assert monitor.source_status("amazon")["gap_seconds"] == 15
