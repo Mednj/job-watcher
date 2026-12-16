@@ -1256,7 +1256,13 @@ $("logout").addEventListener("click", async () => {
 });
 $("source-filter").addEventListener("change", resetJobsPage);
 $("publication-sort").addEventListener("change", resetJobsPage);
-$("posted-filter").addEventListener("change", resetJobsPage);
+$("posted-filter").addEventListener("change", () => {
+  // The date filter uses the publication date, so list by that date too (LinkedIn
+  // does the same); otherwise the page looks out of order against the filter.
+  if ($("posted-filter").value && $("publication-sort").value === "discovered_desc")
+    $("publication-sort").value = "published_desc";
+  return resetJobsPage();
+});
 let queryTimer;
 $("job-query").addEventListener("input", () => {
   clearTimeout(queryTimer);
