@@ -1059,3 +1059,58 @@ def test_monitoring_check_history(page, ui_server):
     if os.getenv("UI_SCREENSHOT_DIR"):
         page.screenshot(path=os.path.join(os.environ["UI_SCREENSHOT_DIR"], "checks.png"),
                         full_page=True)
+
+
+def test_offer_list_has_numbered_pages(page):
+    from urllib.parse import parse_qs, urlparse
+
+    from playwright.sync_api import expect
+
+    total = 130
+    offsets = []
+
+    def jobs(route):
+        query = parse_qs(urlparse(route.request.url).query)
+        offset, limit = int(query["offset"][0]), int(query["limit"][0])
+        offsets.append(offset)
+        items = [
+            {
+                "key": f"linkedin:{n}", "source": "linkedin", "title": f"Offer {n}",
+                "company": f"Company {n}", "location": "Paris", "contract": "Stage",
+                "status": "sent", "first_seen": time.time() - n,
+                "url": f"https://www.linkedin.com/jobs/view/{n}/", "applied": False,
+            }
+            for n in range(offset, min(offset + limit, total))
+        ]
+        route.fulfill(json=items, headers={"X-Total-Count": str(total)})
+
+    page.route("**/api/jobs?*", jobs)
+    page.add_init_script("window.setInterval = () => 0")
+    page.reload()
+    pager = page.locator("#jobs-pager")
+    expect(pager).to_be_visible()
+    expect(page.locator("#feed-count")).to_have_text("130")
+    expect(pager.locator(".pager-number")).to_have_text(["1", "2", "3"])
+    expect(pager.locator(".pager-range")).to_have_text("1–50 of 130")
+    assert pager.get_by_role("button", name="Previous page").is_disabled()
+
+    pager.get_by_role("button", name="Page 3", exact=True).click()
+    expect(page.locator("#jobs h3 a").first).to_have_text("Offer 100")
+    expect(pager.locator(".pager-range")).to_have_text("101–130 of 130")
+    assert pager.get_by_role("button", name="Next page").is_disabled()
+    assert 100 in offsets
+
+    # Changing a filter goes back to the first page.
+    page.locator("#source-filter").select_option("linkedin")
+    expect(page.locator("#jobs h3 a").first).to_have_text("Offer 0")
+    expect(pager.locator(".pager-number.active")).to_have_text("1")
+
+    # LinkedIn-style date filter is sent to the server and also restarts at page 1.
+    pager.get_by_role("button", name="Page 2", exact=True).click()
+    expect(page.locator("#jobs h3 a").first).to_have_text("Offer 50")
+    with page.expect_request(lambda request: "posted=5h" in request.url) as request:
+        page.locator("#posted-filter").select_option("5h")
+    assert "offset=0" in request.value.url
+    if os.getenv("UI_SCREENSHOT"):
+        page.locator("#jobs-pager").scroll_into_view_if_needed()
+        page.screenshot(path=os.environ["UI_SCREENSHOT"], full_page=False)

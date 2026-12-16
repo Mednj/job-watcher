@@ -12,7 +12,7 @@ from app.checklog import CheckLog
 from app.dedupe import fingerprint, payload_fingerprint
 from app.matching import suggestions
 from app.models import Job, SearchInput, normalize
-from app.publication import publication_sort_time
+from app.publication import posted_since, publication_sort_time
 
 # Ordinary failures (timeouts, HTTP 5xx, parser errors) retry within ten minutes so a
 # transient outage cannot hide new offers for an hour. Explicit restrictions such as
@@ -53,6 +53,7 @@ class Store:
         self.db.create_function(
             "publication_sort_time", 2, publication_sort_time, deterministic=True
         )
+        self.db.create_function("posted_since", 4, posted_since, deterministic=True)
         self.db.create_function(
             "matches_internship_search", 2, self._matches_internship_search, deterministic=True
         )
@@ -959,7 +960,7 @@ class Store:
 
     def jobs(
         self, limit=100, source=None, status=None, query=None, user_id=1, include_unmatched=False,
-        sort="discovered_desc", opened_not_applied=False,
+        sort="discovered_desc", opened_not_applied=False, offset=0, posted_after=None,
     ):
         orders = {
             "discovered_desc": "state.detected_at DESC,jobs.key",
@@ -970,6 +971,48 @@ class Store:
         }
         if sort not in orders:
             raise ValueError("Unsupported job sort order")
+        where, params = self._jobs_filter(
+            source, status, query, user_id, include_unmatched, opened_not_applied, posted_after
+        )
+        rows = self.db.execute(
+            "SELECT jobs.key,jobs.source,jobs.payload,jobs.fingerprint,"
+            "state.detected_at AS first_seen,"
+            "publication_sort_time(jobs.payload,jobs.last_seen) AS publication_sort_at,"
+            "state.last_seen,"
+            "state.status,state.attempts,state.next_attempt,state.sent_at,state.delivery_ms,"
+            "state.error,state.applied,state.opened_at,state.feedback,state.match_tier,"
+            + self.PRIORITY + " AS priority,"
+            "EXISTS(SELECT 1 FROM application_tracking t "
+            "WHERE t.user_id=state.user_id AND t.job_key=jobs.key AND t.active=1) AS tracked "
+            "FROM jobs "
+            "JOIN user_job_state state ON state.job_key=jobs.key"
+            + where
+            + " ORDER BY " + orders[sort] + " LIMIT ? OFFSET ?",
+            [*params, limit, offset],
+        )
+        result = [self.decode_job(row) for row in rows]
+        for job in result:
+            job["user_id"] = user_id
+        return result
+
+    def jobs_count(
+        self, source=None, status=None, query=None, user_id=1, include_unmatched=False,
+        opened_not_applied=False, posted_after=None,
+    ):
+        """How many offers the same filters as jobs() match, for numbered pages."""
+        where, params = self._jobs_filter(
+            source, status, query, user_id, include_unmatched, opened_not_applied, posted_after
+        )
+        return self.db.execute(
+            "SELECT COUNT(*) FROM jobs JOIN user_job_state state ON state.job_key=jobs.key"
+            + where,
+            params,
+        ).fetchone()[0]
+
+    def _jobs_filter(
+        self, source, status, query, user_id, include_unmatched, opened_not_applied,
+        posted_after=None,
+    ):
         clauses, params = (
             [
                 "NOT EXISTS (SELECT 1 FROM user_bans b WHERE b.user_id=? "
@@ -998,27 +1041,14 @@ class Store:
                 "WHERE t.user_id=state.user_id AND t.job_key=jobs.key AND t.active=1) OR "
                 + self.INTERNSHIP_ELIGIBLE + ")"
             )
-        where = " WHERE " + " AND ".join(clauses) if clauses else ""
-        rows = self.db.execute(
-            "SELECT jobs.key,jobs.source,jobs.payload,jobs.fingerprint,"
-            "state.detected_at AS first_seen,"
-            "publication_sort_time(jobs.payload,jobs.last_seen) AS publication_sort_at,"
-            "state.last_seen,"
-            "state.status,state.attempts,state.next_attempt,state.sent_at,state.delivery_ms,"
-            "state.error,state.applied,state.opened_at,state.feedback,state.match_tier,"
-            + self.PRIORITY + " AS priority,"
-            "EXISTS(SELECT 1 FROM application_tracking t "
-            "WHERE t.user_id=state.user_id AND t.job_key=jobs.key AND t.active=1) AS tracked "
-            "FROM jobs "
-            "JOIN user_job_state state ON state.job_key=jobs.key"
-            + where
-            + " AND state.user_id=? ORDER BY " + orders[sort] + " LIMIT ?",
-            [*params, user_id, limit],
-        )
-        result = [self.decode_job(row) for row in rows]
-        for job in result:
-            job["user_id"] = user_id
-        return result
+        if posted_after is not None:
+            clauses.append(
+                "posted_since(jobs.payload,state.last_seen,state.detected_at,?)"
+            )
+            params.append(posted_after)
+        clauses.append("state.user_id=?")
+        params.append(user_id)
+        return " WHERE " + " AND ".join(clauses), params
 
     def term_suggestions(self, key, user_id):
         """New terms from a relevant offer's title, for each of the user's searches

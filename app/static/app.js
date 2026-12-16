@@ -7,7 +7,11 @@ const state = {
   user: null,
   refreshing: false,
   refreshPending: false,
+  page: 1,
+  total: 0,
 };
+// Numbered pages for the offer list, so a burst of new offers never pushes older ones out of reach.
+const JOBS_PER_PAGE = 50;
 const themePreferenceKey = "jw-theme";
 // "New" means found since the previous visit; the cutoff moves when the tab is left.
 const lastVisitKey = "jw-last-visit";
@@ -177,7 +181,7 @@ function toast(message, error = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("toast").className = ""), 5000);
 }
-async function api(path, options = {}) {
+async function api(path, { onResponse, ...options } = {}) {
   const response = await fetch(`/api/${path}`, {
     ...options,
     headers: {
@@ -194,6 +198,7 @@ async function api(path, options = {}) {
     throw new Error("Sign in to continue.");
   }
   const data = await response.json();
+  if (response.ok && onResponse) onResponse(response);
   if (!response.ok) {
     const detail = data.detail;
     const message =
@@ -352,8 +357,56 @@ function renderStatus() {
 function empty(title, description, action = true) {
   return `<div class="empty"><div class="empty-mark">◎</div><h3>${title}</h3><p>${description}</p>${action ? '<button class="primary" data-action="new-search">＋ Create your first search</button>' : ""}</div>`;
 }
+function pageNumbers(current, last) {
+  // LinkedIn style: first, last, and a window around the current page, gaps as "…".
+  const wanted = new Set([1, last]);
+  for (let n = current - 2; n <= current + 2; n++) if (n >= 1 && n <= last) wanted.add(n);
+  const sorted = [...wanted].sort((a, b) => a - b), out = [];
+  for (const n of sorted) {
+    if (out.length && n - out[out.length - 1] === 2) out.push(n - 1);
+    else if (out.length && n - out[out.length - 1] > 2) out.push("…");
+    out.push(n);
+  }
+  return out;
+}
+function renderPager() {
+  const pager = $("jobs-pager");
+  const last = Math.max(1, Math.ceil(state.total / JOBS_PER_PAGE));
+  if (state.total <= JOBS_PER_PAGE) {
+    pager.innerHTML = "";
+    pager.hidden = true;
+    return;
+  }
+  pager.hidden = false;
+  const current = state.page;
+  const from = (current - 1) * JOBS_PER_PAGE + 1;
+  const to = Math.min(current * JOBS_PER_PAGE, state.total);
+  const buttons = pageNumbers(current, last)
+    .map((n) =>
+      n === "…"
+        ? '<span class="pager-gap" aria-hidden="true">…</span>'
+        : `<button class="pager-number${n === current ? " active" : ""}" data-jobs-page="${n}" aria-label="Page ${n}"${n === current ? ' aria-current="page"' : ""}>${n}</button>`,
+    )
+    .join("");
+  pager.innerHTML = `<button class="pager-step" data-jobs-page="${current - 1}"${current === 1 ? " disabled" : ""} aria-label="Previous page">‹ Previous</button><span class="pager-numbers">${buttons}</span><button class="pager-step" data-jobs-page="${current + 1}"${current === last ? " disabled" : ""} aria-label="Next page">Next ›</button><span class="pager-range muted">${from}–${to} of ${state.total}</span>`;
+}
+function goToJobsPage(n) {
+  const last = Math.max(1, Math.ceil(state.total / JOBS_PER_PAGE));
+  const target = Math.min(Math.max(1, n), last);
+  if (target === state.page) return;
+  state.page = target;
+  document.querySelector(".feed-header")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  void refresh();
+}
+function resetJobsPage() {
+  state.page = 1;
+  return refresh();
+}
 function renderJobs() {
-  $("feed-count").textContent = groupAcrossBoards(state.jobs).length;
+  // Offers on several boards share one card; count cards, not board copies.
+  $("feed-count").textContent =
+    state.total - (state.jobs.length - groupAcrossBoards(state.jobs).length);
+  renderPager();
   if (!state.jobs.length) {
     $("jobs").innerHTML = state.status?.searches.length
       ? empty(
@@ -472,8 +525,12 @@ async function refresh() {
   }
   state.refreshing = true;
   try {
-    const params = new URLSearchParams({ limit: "100" });
+    const params = new URLSearchParams({
+      limit: String(JOBS_PER_PAGE),
+      offset: String((state.page - 1) * JOBS_PER_PAGE),
+    });
     params.set("sort", $("publication-sort").value);
+    if ($("posted-filter").value) params.set("posted", $("posted-filter").value);
     if ($("source-filter").value)
       params.set("source", $("source-filter").value);
     if (state.filter === "history") params.set("include_unmatched", "true");
@@ -481,12 +538,24 @@ async function refresh() {
     else if (state.filter) params.set("status", state.filter);
     const query = searchText("job-query");
     if (query) params.set("q", query);
+    let total = 0;
     const [status, jobs] = await Promise.all([
       api("status"),
-      api(`jobs?${params}`),
+      api(`jobs?${params}`, {
+        onResponse: (response) => {
+          total = Number(response.headers.get("X-Total-Count")) || 0;
+        },
+      }),
     ]);
+    const last = Math.max(1, Math.ceil(total / JOBS_PER_PAGE));
+    if (state.page > last) {
+      // The list shrank (filter, ban, undo) below the page we were on: show its last page.
+      state.page = last;
+      state.refreshPending = true;
+    }
     state.status = status;
     state.jobs = jobs;
+    state.total = total || jobs.length;
     renderStatus();
     renderJobs();
     maybeAutoGuide();
@@ -643,7 +712,7 @@ document.addEventListener("click", async (event) => {
     document
       .querySelectorAll("[data-status]")
       .forEach((el) => el.classList.toggle("active", el === button));
-    await refresh();
+    await resetJobsPage();
   }
   if (button.dataset.searchAction) {
     const s = state.status.searches.find(
@@ -1185,12 +1254,17 @@ $("logout").addEventListener("click", async () => {
     $("auth-dialog").showModal();
   }
 });
-$("source-filter").addEventListener("change", refresh);
-$("publication-sort").addEventListener("change", refresh);
+$("source-filter").addEventListener("change", resetJobsPage);
+$("publication-sort").addEventListener("change", resetJobsPage);
+$("posted-filter").addEventListener("change", resetJobsPage);
 let queryTimer;
 $("job-query").addEventListener("input", () => {
   clearTimeout(queryTimer);
-  queryTimer = setTimeout(refresh, 250);
+  queryTimer = setTimeout(resetJobsPage, 250);
+});
+$("jobs-pager").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-jobs-page]");
+  if (button && !button.disabled) goToJobsPage(Number(button.dataset.jobsPage));
 });
 for (const [id, route, message] of [
   ["test-telegram", "telegram/test", "Test message sent. Check Telegram."],
