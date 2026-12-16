@@ -374,6 +374,9 @@ async def fetch_employer(client, search):
     kind = board["kind"]
     # IT expands locally; do not constrain it to literal 'IT' on the provider.
     keyword = "" if normalize(search.keywords) == "it" else search.keywords
+    # A priority company's own board lists every internship, not only the keyword's.
+    if search.contract == "Stage" and normalize(board["name"]) in search.priority_companies:
+        keyword = ""
     if search.contract == "Stage" and not keyword:
         if kind in ("rss", "successfactors"):
             keyword = "stage"

@@ -36,13 +36,18 @@ class Store:
             SELECT 1 FROM search_jobs sj JOIN searches s ON s.id=sj.search_id
             WHERE sj.job_key=jobs.key AND s.user_id=state.user_id
             AND (COALESCE(json_extract(s.config, '$.contract'),'any')!='Stage'
-                 OR matches_internship_search(jobs.payload,s.config))
+                 OR matches_internship_search(jobs.payload,s.config,(
+                     SELECT json_group_array(p.normalized) FROM user_priority_companies p
+                     WHERE p.user_id=s.user_id)))
         )
     )"""
 
     @staticmethod
-    def _matches_internship_search(payload, config):
-        return Job(**json.loads(payload)).matches(SearchInput.model_validate_json(config))
+    def _matches_internship_search(payload, config, priority="[]"):
+        search = SearchInput.model_validate_json(config).model_copy(
+            update={"priority_companies": json.loads(priority or "[]")}
+        )
+        return Job(**json.loads(payload)).matches(search)
 
     def __init__(self, path: str, bootstrap_password="", telegram_token="", telegram_chat_id=""):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
@@ -54,7 +59,7 @@ class Store:
             "publication_sort_time", 2, publication_sort_time, deterministic=True
         )
         self.db.create_function(
-            "matches_internship_search", 2, self._matches_internship_search, deterministic=True
+            "matches_internship_search", 3, self._matches_internship_search, deterministic=True
         )
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute("PRAGMA foreign_keys=ON")
@@ -522,10 +527,12 @@ class Store:
 
     def searches(self, user_id=1):
         result = []
+        priority = [company["normalized"] for company in self.priority_companies(user_id)]
         for row in self.db.execute(
             "SELECT * FROM searches WHERE user_id=? ORDER BY id", (user_id,)
         ):
             data = {"id": row["id"], "user_id": row["user_id"], **json.loads(row["config"])}
+            data["priority_companies"] = priority
             states = [
                 dict(x)
                 for x in self.db.execute(

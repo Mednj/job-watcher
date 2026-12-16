@@ -79,6 +79,9 @@ class SearchInput(BaseModel):
     synonyms: list[str] = Field(default_factory=list, max_length=30)
     interval_seconds: int = Field(default=60, ge=30, le=3600)
     enabled: bool = True
+    # The owner's priority companies (normalized names), filled in by the store and never
+    # saved with the search: every internship from them is alerted, whatever its title.
+    priority_companies: list[str] = Field(default_factory=list, exclude=True)
 
     @model_validator(mode="before")
     @classmethod
@@ -169,6 +172,9 @@ class Job:
                 or (unknown_contract and internship_title and not other_contract_title)
             ):
                 return None
+            # A priority company's internships are wanted whatever the wording.
+            if search.priority_companies and normalize(self.company) in search.priority_companies:
+                return "strong"
         keyword = normalize(search.keywords)
         if keyword == "it":
             terms = (
