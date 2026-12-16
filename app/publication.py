@@ -98,6 +98,21 @@ def publication_sort_time(payload, observed_at):
         return None
 
 
+def posted_since(payload, observed_at, found_at, cutoff):
+    """Date filter ("last 5 hours", "last 24 hours", "last week"), LinkedIn style.
+
+    An offer passes when its publication time is inside the window. When the board
+    gives no usable time, or only a day ("today", a bare date), the time we found it
+    decides instead, so a vague date never hides a fresh offer."""
+    try:
+        published, precise = publication_time(json.loads(payload), observed_at)
+    except (ValueError, TypeError, AttributeError, OverflowError):
+        published, precise = None, False
+    if published is not None and published >= cutoff:
+        return 1
+    return int(not precise and found_at is not None and found_at >= cutoff)
+
+
 def publication_is_precise(job, observed_at):
     try:
         return publication_time(job, observed_at)[1]
