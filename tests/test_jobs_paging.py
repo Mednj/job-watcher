@@ -45,7 +45,7 @@ def test_jobs_api_pages_through_every_offer_with_a_total(tmp_path):
         assert past_end.json() == [] and past_end.headers["X-Total-Count"] == "130"
 
 
-def test_date_posted_filter_never_hides_offers_with_a_vague_date(tmp_path):
+def test_date_posted_filter_follows_the_publication_date_shown(tmp_path):
     import time
 
     from app.publication import posted_since
@@ -56,8 +56,10 @@ def test_date_posted_filter_never_hides_offers_with_a_vague_date(tmp_path):
     # Precise publication times decide.
     assert posted_since(payload.format("il y a 2 heures"), now, now - 10 * 86400, cutoff) == 1
     assert posted_since(payload.format("il y a 6 heures"), now, now, cutoff) == 0
-    # Day-only or missing dates fall back to when we found the offer.
-    assert posted_since(payload.format("il y a 3 jours"), now, now - 60, cutoff) == 1
+    # A day-precise date still decides: an offer published 3 days ago and found just
+    # now must not appear under "last 5 hours" (it would look out of place).
+    assert posted_since(payload.format("il y a 3 jours"), now, now - 60, cutoff) == 0
+    # No publication date at all: the time we found it decides.
     assert posted_since(payload.format(""), now, now - 60, cutoff) == 1
     assert posted_since(payload.format(""), now, now - 6 * 3600, cutoff) == 0
     assert posted_since("not json", now, now - 60, cutoff) == 1
@@ -70,15 +72,16 @@ def test_date_posted_filter_never_hides_offers_with_a_vague_date(tmp_path):
         search = SearchInput(name="Cloud", source="linkedin", keywords="cloud")
         saved = store.add_search(search)
         labels = {"1": "il y a 1 heure", "2": "il y a 10 heures", "3": "il y a 3 jours",
-                  "4": "il y a 2 semaines"}
+                  "4": "il y a 2 semaines", "5": ""}
         jobs = [
             Job("linkedin", n, f"Cloud engineer {n}", "Example", "Paris",
                 f"https://www.linkedin.com/jobs/view/{n}", published_label=label)
             for n, label in labels.items()
         ]
         store.record_scan(saved["id"], search, jobs, 1)
-        # Pretend they were all found long ago so only publication times decide.
-        store.db.execute("UPDATE user_job_state SET detected_at=?", (now - 30 * 86400,))
+        # All found just now: the publication dates shown must decide, not the
+        # discovery time. Offer 5 has no publication date, so its found time counts.
+        store.db.execute("UPDATE user_job_state SET detected_at=?", (now - 60,))
 
         def titles(posted):
             response = client.get(
@@ -87,8 +90,8 @@ def test_date_posted_filter_never_hides_offers_with_a_vague_date(tmp_path):
             assert response.headers["X-Total-Count"] == str(len(response.json()))
             return sorted(job["title"][-1] for job in response.json())
 
-        assert titles("5h") == ["1"]
-        assert titles("24h") == ["1", "2"]
+        assert titles("5h") == ["1", "5"]
+        assert titles("24h") == ["1", "2", "5"]
         # "3 jours" is day-precise, but 3 days back is still inside the week.
-        assert titles("week") == ["1", "2", "3"]
+        assert titles("week") == ["1", "2", "3", "5"]
         assert client.get("/api/jobs?posted=1y", headers=headers).status_code == 422

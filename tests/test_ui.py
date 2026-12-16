@@ -1111,6 +1111,9 @@ def test_offer_list_has_numbered_pages(page):
     with page.expect_request(lambda request: "posted=5h" in request.url) as request:
         page.locator("#posted-filter").select_option("5h")
     assert "offset=0" in request.value.url
+    # Filtering by publication date also lists by publication date.
+    expect(page.locator("#publication-sort")).to_have_value("published_desc")
+    assert "sort=published_desc" in request.value.url
     if os.getenv("UI_SCREENSHOT"):
         page.locator("#jobs-pager").scroll_into_view_if_needed()
         page.screenshot(path=os.environ["UI_SCREENSHOT"], full_page=False)
