@@ -961,7 +961,9 @@ class Store:
     def jobs(
         self, limit=100, source=None, status=None, query=None, user_id=1, include_unmatched=False,
         sort="discovered_desc", opened_not_applied=False, offset=0, posted_after=None,
+        with_total=False,
     ):
+        """Offers for the feed. with_total=True returns (offers, total for these filters)."""
         orders = {
             "discovered_desc": "state.detected_at DESC,jobs.key",
             "published_desc": "publication_sort_at IS NULL,publication_sort_at DESC,"
@@ -983,17 +985,30 @@ class Store:
             "state.error,state.applied,state.opened_at,state.feedback,state.match_tier,"
             + self.PRIORITY + " AS priority,"
             "EXISTS(SELECT 1 FROM application_tracking t "
-            "WHERE t.user_id=state.user_id AND t.job_key=jobs.key AND t.active=1) AS tracked "
+            "WHERE t.user_id=state.user_id AND t.job_key=jobs.key AND t.active=1) AS tracked,"
+            # The page total comes from the same pass over the filter, so numbered
+            # pages cost no second scan (the filter calls Python per row).
+            "COUNT(*) OVER () AS total_count "
             "FROM jobs "
             "JOIN user_job_state state ON state.job_key=jobs.key"
             + where
             + " ORDER BY " + orders[sort] + " LIMIT ? OFFSET ?",
             [*params, limit, offset],
-        )
+        ).fetchall()
+        total = rows[0]["total_count"] if rows else None
         result = [self.decode_job(row) for row in rows]
         for job in result:
+            job.pop("total_count", None)
             job["user_id"] = user_id
-        return result
+        if not with_total:
+            return result
+        if total is None:
+            # Empty page (past the end, or nothing matches): count separately.
+            total = 0 if offset == 0 else self.jobs_count(
+                source, status, query, user_id, include_unmatched, opened_not_applied,
+                posted_after,
+            )
+        return result, total
 
     def jobs_count(
         self, source=None, status=None, query=None, user_id=1, include_unmatched=False,

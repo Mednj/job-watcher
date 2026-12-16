@@ -289,16 +289,14 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         store = request.app.state.store
         window = {"5h": 5 * 3600, "24h": 86400, "week": 7 * 86400}
         posted_after = time.time() - window[posted] if posted else None
-        jobs = store.jobs(
+        jobs, total = store.jobs(
             limit, source, status, q, request.state.user["id"], include_unmatched, sort,
             opened_not_applied=opened, offset=offset, posted_after=posted_after,
+            with_total=True,
         )
         # Numbered pages: the body stays a plain list (MCP and older clients read it);
         # the total for the same filters travels in a header.
-        response.headers["X-Total-Count"] = str(store.jobs_count(
-            source, status, q, request.state.user["id"], include_unmatched,
-            opened_not_applied=opened, posted_after=posted_after,
-        ))
+        response.headers["X-Total-Count"] = str(total)
         if q and q.strip():
             track(request, "feed_query", {"query": q.strip(), "results": len(jobs)})
         names = request.app.state.store.job_search_names(
