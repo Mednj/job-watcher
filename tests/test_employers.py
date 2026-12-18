@@ -312,3 +312,22 @@ async def test_workday_remembers_the_france_facet_between_scans(monkeypatch):
     # The second scan sends one request, already filtered on France.
     assert len(calls) == 3
     assert calls[-1]["appliedFacets"] == {"locationCountry": ["fr-id"]}
+
+
+def test_google_and_apple_searches_with_no_results_are_empty_not_errors():
+    # Live markup from 2026-12-18 for a keyword with no French match.
+    google = (
+        "<script>AF_initDataCallback({key: 'ds:1', hash: '2', "
+        "data:[null,null,0,20], sideChannel: {}});</script>"
+    )
+    assert parse_html_board("google", google) == []
+    apple = (
+        '<div id="search-no-search-results" class="text-center">'
+        '<h3 class="t-quote-reduced">There are no results that match your search.</h3></div>'
+    )
+    assert parse_html_board("apple", apple) == []
+    # A missing first row with a non-zero count is still a layout change.
+    with pytest.raises(SourceError):
+        parse_html_board(
+            "google", "<script>AF_initDataCallback({key: 'ds:1', data:[null,null,5,20]});</script>"
+        )

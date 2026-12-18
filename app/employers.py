@@ -248,6 +248,9 @@ def parse_html_board(source, html):
             if not match:
                 continue
             data = json.JSONDecoder().raw_decode(script.text[match.end() :])[0]
+            # A search with no results is [null, null, 0, page_size], not a layout change.
+            if isinstance(data, list) and len(data) > 2 and data[0] is None and data[2] == 0:
+                return []
             if not isinstance(data, list) or not isinstance(data[0], list):
                 raise SourceError("Google career search structure changed")
             for row in data[0]:
@@ -299,7 +302,7 @@ def parse_html_board(source, html):
             "teamtailor": "[data-jobs-empty]",
             "siemens": ".list--no-results",
             "google": ".no-results-confirmed",
-            "apple": "#no-results",
+            "apple": "#no-results, #search-no-search-results",
         }
         if soup.select_one(empty[kind]):
             return []
