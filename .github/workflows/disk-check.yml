@@ -1,0 +1,18 @@
+name: Storage check (read-only, one-off)
+on:
+  push:
+    branches: [ops/disk-check]
+permissions:
+  contents: read
+jobs:
+  storage:
+    runs-on: [self-hosted, Linux, X64, job-watcher]
+    timeout-minutes: 5
+    steps:
+      - name: Show storage (changes nothing)
+        run: |
+          set +e
+          echo "== Filesystem"; df -h /
+          echo "== Disks"; lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS -e 7
+          echo "== Docker"; docker system df
+          exit 0
