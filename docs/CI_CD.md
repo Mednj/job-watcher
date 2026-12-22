@@ -134,11 +134,13 @@ flowchart LR
 The runner on the server only connects **out** to GitHub to pick up jobs; GitHub never logs in to the
 server. Secrets for production stay in `/etc/job-watcher.env` on the server and are never printed.
 
-## The n8n workflow has its own pipeline
+## The n8n workflow is released from here too
 
 [n8n-gmail-job-watcher](https://github.com/Mednj/n8n-gmail-job-watcher) updates application statuses
-from Gmail. It lives in its own repository with the same four branches and its own runner on the home
-server; a release there never restarts Job Watcher. Its path is described in
+from Gmail. It lives in its own repository with the same four branches, and is released by this
+repository's runner: `.github/workflows/n8n-release.yml` looks at its `main` twice an hour, runs any new
+tested commit in a throwaway copy of the server's n8n, then releases it. **Run workflow** on that page
+releases at once. It never restarts Job Watcher. Details:
 [its CI/CD guide](https://github.com/Mednj/n8n-gmail-job-watcher/blob/main/docs/CI_CD.md). The two only
 meet at the REST API, so a change to `/api/applications` or to its status route must keep working for
 the automation key.

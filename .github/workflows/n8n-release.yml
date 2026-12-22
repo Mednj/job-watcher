@@ -1,0 +1,54 @@
+name: Release n8n workflow
+# Releases Mednj/n8n-gmail-job-watcher into the n8n that runs next to Job Watcher. It uses
+# this repository's runner, so that public repository needs none. Nothing here touches the
+# Job Watcher containers.
+on:
+  schedule:
+    # Usually finishes in seconds: it only goes further when main has a new tested commit.
+    - cron: '11,41 * * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: n8n-release
+  cancel-in-progress: false
+jobs:
+  release:
+    name: Check and release into n8n
+    if: github.ref == 'refs/heads/main' && vars.DEPLOYMENT_ENABLED == 'true'
+    runs-on: [self-hosted, Linux, X64, job-watcher]
+    timeout-minutes: 20
+    steps:
+      - name: Look for a new tested commit
+        id: look
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs'), path = require('path'), os = require('os');
+            const repo = { owner: 'Mednj', repo: 'n8n-gmail-job-watcher' };
+            const marker = path.join(os.homedir(), '.n8n-workflow-released');
+            const sha = (await github.rest.repos.getBranch({ ...repo, branch: 'main' })).data.commit.sha;
+            const released = fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').trim() : '';
+            if (sha === released) return core.info(`${sha} is already released.`);
+            const { data } = await github.rest.checks.listForRef({ ...repo, ref: sha, check_name: 'Tests in a real n8n' });
+            if (!data.check_runs.some(run => run.conclusion === 'success' && run.app?.slug === 'github-actions'))
+              return core.warning(`${sha} has not passed its tests: not released.`);
+            core.setOutput('sha', sha);
+      - name: Check out that commit
+        if: steps.look.outputs.sha
+        uses: actions/checkout@v4
+        with:
+          repository: Mednj/n8n-gmail-job-watcher
+          ref: ${{ steps.look.outputs.sha }}
+          path: n8n-workflow
+          persist-credentials: false
+      - name: Run it in a throwaway copy of the server's n8n
+        if: steps.look.outputs.sha
+        run: bash n8n-workflow/scripts/verify-preprod.sh
+      - name: Release
+        if: steps.look.outputs.sha
+        env:
+          SHA: ${{ steps.look.outputs.sha }}
+        run: |
+          bash n8n-workflow/scripts/deploy.sh
+          echo "$SHA" > ~/.n8n-workflow-released
