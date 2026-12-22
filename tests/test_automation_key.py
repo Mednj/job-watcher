@@ -137,3 +137,39 @@ def test_key_is_hashed_replaced_and_revoked(two_accounts):
     store.set_user_active(alice_id, False)
     store.set_user_active(alice_id, True)
     assert not works(fourth)
+
+
+def test_admin_sees_who_used_automation_and_others_do_not(two_accounts):
+    client, store, job_key, alice_id = two_accounts
+    admin = login(client, "admin", "admin@")
+    alice = login(client, "alice", "alice-password")
+
+    def seen():
+        data = client.get("/api/admin/activity", headers=admin).json()
+        users = {a["username"]: a["automation"] for a in data["accounts"]}
+        return data["totals"]["automation_users"], users
+
+    unused = {"has_key": False, "first_used": None, "last_used": None, "changes": 0}
+    assert seen() == (0, {"admin": unused, "alice": unused})
+    key = new_key(client, alice)
+    assert seen()[0] == 0 and seen()[1]["alice"]["has_key"]
+    body = {"status": "rejected", "version": 1}
+    for _ in range(2):  # The retry changes nothing, so it is not counted.
+        client.put(f"/api/applications/{job_key}/status", json=body, headers=key)
+    total, users = seen()
+    assert total == 1 and users["admin"] == unused
+    assert users["alice"]["last_used"] and users["alice"]["changes"] == 1
+    # Usage stays visible after the key is gone.
+    new_key(client, alice)
+    client.delete("/api/automation-key", headers=alice)
+    assert seen()[0] == 1 and not seen()[1]["alice"]["has_key"]
+    detail = client.get(f"/api/admin/activity/{alice_id}", headers=admin)
+    kinds = [e["kind"] for e in detail.json()["events"] if e["kind"].startswith("automation")]
+    assert kinds == [
+        "automation_key_revoked",
+        "automation_key_replaced",
+        "automation_first_use",
+        "automation_key_created",
+    ]
+    assert "jwa_" not in detail.text
+    assert client.get("/api/admin/activity", headers=alice).status_code == 403
