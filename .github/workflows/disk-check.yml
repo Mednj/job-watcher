@@ -1,18 +1,26 @@
-name: Storage check (read-only, one-off)
+name: Find n8n (read-only, one-off)
 on:
   push:
     branches: [ops/disk-check]
 permissions:
   contents: read
 jobs:
-  storage:
+  look:
     runs-on: [self-hosted, Linux, X64, job-watcher]
     timeout-minutes: 5
     steps:
-      - name: Show storage (changes nothing)
+      - name: Where n8n listens (changes nothing, prints no secrets)
         run: |
           set +e
-          echo "== Filesystem"; df -h /
-          echo "== Disks"; lsblk -o NAME,SIZE,TYPE,FSTYPE,MOUNTPOINTS -e 7
-          echo "== Docker"; docker system df
-          exit 0
+          ids=$(docker ps -a --format '{{.ID}} {{.Names}} {{.Image}}' | grep -i n8n | cut -d' ' -f1)
+          echo "== containers"; docker ps -a --format '{{.Names}} | {{.Image}} | {{.Status}} | {{.Ports}}' | grep -i n8n
+          for id in $ids; do
+            echo "== $(docker inspect -f '{{.Name}}' $id)"
+            docker inspect -f 'networks:{{range $k,$v := .NetworkSettings.Networks}} {{$k}}{{end}} | restart: {{.HostConfig.RestartPolicy.Name}} | project: {{index .Config.Labels "com.docker.compose.project"}}' $id
+            docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $id | grep -E '^(N8N_HOST|N8N_PORT|N8N_PROTOCOL|WEBHOOK_URL|N8N_EDITOR_BASE_URL|N8N_SECURE_COOKIE|GENERIC_TIMEZONE|N8N_VERSION)='
+            docker exec $id n8n --version 2>/dev/null
+          done
+          echo "== job watcher"; docker ps --format '{{.Names}} | {{.Ports}}' | grep -i job-watcher
+          for id in $(docker ps -q -f name=job-watcher); do docker inspect -f '{{.Name}} networks:{{range $k,$v := .NetworkSettings.Networks}} {{$k}}{{end}}' $id; done
+          echo "== n8n answers locally"; for p in $(docker ps --format '{{.Names}} {{.Ports}}' | grep -i n8n | grep -oE ':[0-9]+->' | tr -d ':>-' | sort -u); do echo "$p $(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:$p/healthz)"; done
+          echo "== end"; exit 0
