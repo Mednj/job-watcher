@@ -332,6 +332,41 @@
               </p>
             </div>
           </div>
+          <article class="panel" id="automation-panel">
+            <p class="eyebrow">AUTOMATION</p>
+            <h2>Update your statuses automatically</h2>
+            <p class="muted">
+              Connect an automation tool such as n8n so you don’t have to
+              update statuses by hand. For example, your tool can read
+              recruiters’ replies in your mailbox and mark an application as
+              rejected. Job Watcher itself never reads your emails.
+            </p>
+            <p class="muted">
+              To start, create a key and paste it into your tool. It works for
+              your account only: it can read your tracked applications and change
+              their status, nothing else. Changing your password revokes it.
+            </p>
+            <p class="muted" id="automation-state" aria-live="polite"></p>
+            <div class="hidden" id="automation-new">
+              <label
+                >Your new key
+                <span class="copy-row"
+                  ><input id="automation-key" readonly autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore value="" /><button
+                    class="secondary"
+                    type="button"
+                    id="automation-copy"
+                  >
+                    Copy
+                  </button></span
+                ></label
+              >
+              <p class="info-note compact">
+                Copy it now: it is never shown again.
+              </p>
+            </div>
+            <button class="secondary" type="button" id="automation-create">Create key</button>
+            <button class="secondary hidden" type="button" id="automation-revoke">Revoke key</button>
+          </article>
           <div
             id="tracking-summary"
             class="tracking-summary"
@@ -375,36 +410,6 @@
             Only offers you confirmed as applied and explicitly added appear
             here.
           </p>
-          <article class="panel" id="automation-panel">
-            <p class="eyebrow">AUTOMATION</p>
-            <h2>Let a tool update your statuses</h2>
-            <p class="muted">
-              Create a key for a tool such as n8n. It can only read your
-              applications and change their status. It cannot see your notes,
-              your searches, your settings or any other account.
-            </p>
-            <p class="muted" id="automation-state" aria-live="polite"></p>
-            <div class="hidden" id="automation-new">
-              <label
-                >Your new key
-                <span class="copy-row"
-                  ><input id="automation-key" readonly autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore value="" /><button
-                    class="secondary"
-                    type="button"
-                    id="automation-copy"
-                  >
-                    Copy
-                  </button></span
-                ></label
-              >
-              <p class="info-note compact">
-                Copy it now: it is never shown again.
-              </p>
-            </div>
-            <button class="secondary" type="button" id="automation-create">Create key</button>
-            <button class="secondary hidden" type="button" id="automation-revoke">Revoke key</button>
-            <p class="footnote">Changing your password also revokes the key.</p>
-          </article>
         </section>
         <section class="page" id="page-priority">
           <div class="heading-row">

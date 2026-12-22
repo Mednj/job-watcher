@@ -1122,6 +1122,18 @@ def test_offer_list_has_numbered_pages(page):
 def test_automation_key_is_shown_once_then_replaced_and_revoked(page):
     page.get_by_role("button", name="My applications").click()
     page.get_by_text("No key yet.").wait_for()
+    # The section comes first, above the counts and the list.
+    top = page.locator("#automation-panel").bounding_box()["y"]
+    assert top < page.locator("#tracking-summary").bounding_box()["y"]
+    page.get_by_role("button", name="Français").click()
+    page.get_by_text("ne lit jamais vos e-mails.").wait_for()
+    page.get_by_text("Elle ne fonctionne que pour votre compte").wait_for()
+    if os.getenv("UI_SHOTS"):
+        page.screenshot(path=os.environ["UI_SHOTS"] + "/fr.png")
+    page.get_by_role("button", name="English").click()
+    page.get_by_text("Job Watcher itself never reads your emails.").wait_for()
+    if os.getenv("UI_SHOTS"):
+        page.screenshot(path=os.environ["UI_SHOTS"] + "/top.png")
     page.locator("#automation-create").click()
     field = page.locator("#automation-key")
     field.wait_for()
