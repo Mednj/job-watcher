@@ -12,15 +12,6 @@ jobs:
       - name: Where n8n listens (changes nothing, prints no secrets)
         run: |
           set +e
-          ids=$(docker ps -a --format '{{.ID}} {{.Names}} {{.Image}}' | grep -i n8n | cut -d' ' -f1)
-          echo "== containers"; docker ps -a --format '{{.Names}} | {{.Image}} | {{.Status}} | {{.Ports}}' | grep -i n8n
-          for id in $ids; do
-            echo "== $(docker inspect -f '{{.Name}}' $id)"
-            docker inspect -f 'networks:{{range $k,$v := .NetworkSettings.Networks}} {{$k}}{{end}} | restart: {{.HostConfig.RestartPolicy.Name}} | project: {{index .Config.Labels "com.docker.compose.project"}}' $id
-            docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' $id | grep -E '^(N8N_HOST|N8N_PORT|N8N_PROTOCOL|WEBHOOK_URL|N8N_EDITOR_BASE_URL|N8N_SECURE_COOKIE|GENERIC_TIMEZONE|N8N_VERSION)='
-            docker exec $id n8n --version 2>/dev/null
-          done
-          echo "== job watcher"; docker ps --format '{{.Names}} | {{.Ports}}' | grep -i job-watcher
-          for id in $(docker ps -q -f name=job-watcher); do docker inspect -f '{{.Name}} networks:{{range $k,$v := .NetworkSettings.Networks}} {{$k}}{{end}}' $id; done
-          echo "== n8n answers locally"; for p in $(docker ps --format '{{.Names}} {{.Ports}}' | grep -i n8n | grep -oE ':[0-9]+->' | tr -d ':>-' | sort -u); do echo "$p $(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:$p/healthz)"; done
+          echo "== from n8n"
+          docker exec n8n-n8n-1 node -e 'for (const u of ["http://192.168.1.31:8000/api/applications","https://api.anthropic.com/v1/models","https://api.telegram.org"]) fetch(u,{redirect:"manual",signal:AbortSignal.timeout(8000)}).then(r=>console.log(new URL(u).pathname+" "+new URL(u).host.replace(/^[0-9.:]+$/,"job-watcher")+" "+r.status),e=>console.log("FAILED "+new URL(u).pathname+" "+(e.cause&&e.cause.code||e.message)));require("net").connect(993,"imap.gmail.com").on("connect",function(){console.log("gmail imap ok");this.end()}).on("error",e=>console.log("gmail imap FAILED "+e.code))'
           echo "== end"; exit 0
