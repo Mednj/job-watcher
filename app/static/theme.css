@@ -996,3 +996,7 @@ pre {
   font-size: 0.85rem;
   color: var(--muted);
 }
+
+@media (min-width: 1100px) {
+  #activity-kpis { grid-template-columns: repeat(5, 1fr); }
+}
