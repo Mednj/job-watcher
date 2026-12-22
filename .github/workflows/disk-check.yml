@@ -12,16 +12,9 @@ jobs:
       - name: Where n8n listens (changes nothing, prints no secrets)
         run: |
           set +e
-          echo "== dns in n8n"
-          docker exec n8n-n8n-1 node -e 'const d=require("dns").promises;(async()=>{for(const h of ["api.anthropic.com","api.telegram.org","imap.gmail.com","github.com"]){let ok=0,bad={},t=[];for(let i=0;i<12;i++){const s=Date.now();try{await d.lookup(h);ok++}catch(e){bad[e.code]=(bad[e.code]||0)+1}t.push(Date.now()-s);await new Promise(r=>setTimeout(r,700))}console.log(h,"ok",ok+"/12",JSON.stringify(bad),"slowest ms",Math.max(...t))}})()'
-          echo "== resolver"; docker exec n8n-n8n-1 cat /etc/resolv.conf | sed -E 's/([0-9]+\.[0-9]+)\.[0-9]+\.[0-9]+/\1.x.x/g'
-          echo "== host dns"; for h in api.anthropic.com api.telegram.org; do for i in 1 2 3 4 5 6; do getent ahostsv4 $h >/dev/null && echo -n "ok " || echo -n "FAIL "; done; echo $h; done
-          echo "== same test in job watcher"; docker exec job-watcher-watcher-1 python -c 'import socket
-          for h in ("api.anthropic.com","api.telegram.org"):
-              r=[]
-              for i in range(8):
-                  try: socket.getaddrinfo(h,443); r.append("ok")
-                  except Exception as e: r.append("FAIL")
-              print(h,*r)'
-          echo "== http"; docker exec n8n-n8n-1 node -e 'for (const u of ["https://api.anthropic.com/v1/models","https://api.telegram.org"]) fetch(u,{redirect:"manual",signal:AbortSignal.timeout(15000)}).then(r=>console.log(u,r.status),e=>console.log("FAILED",u,(e.cause&&e.cause.code)||e.message))'
+          echo "== local"
+          hostname -I | tr ' ' '\n' | grep -E '^192\.168\.'
+          echo "n8n on LAN address: $(curl -s -o /dev/null -m 5 -w '%{http_code}' http://192.168.1.31:5678/healthz)"
+          echo "n8n on localhost: $(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:5678/healthz)"
+          for i in 1 2 3; do docker exec n8n-n8n-1 node -e 'const t=Date.now();fetch("http://192.168.1.31:8000/api/applications").then(r=>console.log("n8n -> job watcher",r.status,Date.now()-t+"ms"),e=>console.log("FAILED",e.cause&&e.cause.code))'; done
           echo "== end"; exit 0
