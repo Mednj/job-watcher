@@ -337,7 +337,11 @@ Removing an application keeps its Applied flag and saves its notes and history f
 re-adding later. Undoing Applied also removes it from the active tracker; confirming
 Applied again still requires a separate opt-in. Blocking a company does not hide
 applications you already chose to track. All tracker data is private to your account.
-Statuses are manual; Gmail integration is a separate future phase.
+
+Statuses can also follow your mailbox. Create a key under **My applications > Automation** and give it
+to the [n8n workflow](https://github.com/Mednj/n8n-gmail-job-watcher): it reads recruiters' replies in
+Gmail, marks clear rejections, and asks you on Telegram about the rest. Job Watcher itself never reads
+emails, and the key can only list your applications and change their status.
 
 ### Block recruiters
 
