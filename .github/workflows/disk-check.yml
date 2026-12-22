@@ -12,9 +12,10 @@ jobs:
       - name: Where n8n listens (changes nothing, prints no secrets)
         run: |
           set +e
-          echo "== local"
-          hostname -I | tr ' ' '\n' | grep -E '^192\.168\.'
-          echo "n8n on LAN address: $(curl -s -o /dev/null -m 5 -w '%{http_code}' http://192.168.1.31:5678/healthz)"
-          echo "n8n on localhost: $(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:5678/healthz)"
-          for i in 1 2 3; do docker exec n8n-n8n-1 node -e 'const t=Date.now();fetch("http://192.168.1.31:8000/api/applications").then(r=>console.log("n8n -> job watcher",r.status,Date.now()-t+"ms"),e=>console.log("FAILED",e.cause&&e.cause.code))'; done
+          echo "== n8n state"
+          docker inspect n8n-n8n-1 --format 'status={{.State.Status}} oom={{.State.OOMKilled}} exit={{.State.ExitCode}} restarts={{.RestartCount}} started={{.State.StartedAt}} finished={{.State.FinishedAt}} policy={{.HostConfig.RestartPolicy.Name}} memlimit={{.HostConfig.Memory}}'
+          date -u; free -m; df -h / | tail -1; nproc
+          docker stats --no-stream --format '{{.Name}} {{.MemUsage}}'
+          docker logs --since 15m n8n-n8n-1 2>&1 | grep -oiE 'heap out of memory|Editor is now accessible|Killed|ENOSPC|Last session crashed|FATAL ERROR' | sort | uniq -c
+          echo "healthz: $(curl -s -o /dev/null -m 5 -w '%{http_code}' http://127.0.0.1:5678/healthz)"
           echo "== end"; exit 0
