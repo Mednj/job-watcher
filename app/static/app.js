@@ -986,7 +986,15 @@ const activityLabels = {
   telegram_removed: "Removed Telegram",
   priority_added: "Starred a company",
   recruiter_blocked: "Blocked a recruiter",
+  automation_key_created: "Created an automation key",
+  automation_key_replaced: "Replaced the automation key",
+  automation_key_revoked: "Revoked the automation key",
+  automation_first_use: "First automation use",
 };
+function automationCell(use) {
+  if (!use.last_used) return use.has_key ? "Key created, not used" : "—";
+  return `${age(use.last_used)} · ${use.changes} ${use.changes === 1 ? "change" : "changes"}${use.has_key ? "" : " · no key now"}`;
+}
 let activityUser = null;
 function activityText(event) {
   const d = event.detail || {};
@@ -1010,13 +1018,14 @@ async function refreshActivity() {
       [t.active_today, "Active today"],
       [t.active_7d, "Active in 7 days"],
       [t.logins_7d, "Sign-ins in 7 days"],
+      [t.automation_users, "Used automation"],
     ]
       .map(([n, label]) => `<article class="kpi"><strong>${n}</strong><span>${label}</span></article>`)
       .join("");
     $("activity-rows").innerHTML = data.accounts
       .map((a) => {
         const seen = a.last_seen || a.last_login;
-        return `<tr class="activity-row${a.id === activityUser ? " selected" : ""}${a.active ? "" : " unavailable"}" data-activity-user="${a.id}" tabindex="0"><th scope="row"><span translate="no">${esc(a.username)}</span>${a.role === "admin" ? ' <small>admin</small>' : ""}${a.active ? "" : " <small>disabled</small>"}${a.telegram_configured ? "" : ' <small title="No Telegram bot configured">no Telegram</small>'}</th><td>${seen ? esc(age(seen)) : "Never"}</td><td>${a.logins_30d}</td><td>${a.active_days_30d}</td><td title="${esc(a.search_keywords.join(", "))}">${a.searches_enabled}/${a.searches_total}</td><td>${a.alerts_sent_30d}</td><td>${a.opened_total}</td><td>${a.applied_total}</td><td>${a.median_alert_to_open_s == null ? "—" : duration(a.median_alert_to_open_s * 1000)}</td></tr>`;
+        return `<tr class="activity-row${a.id === activityUser ? " selected" : ""}${a.active ? "" : " unavailable"}" data-activity-user="${a.id}" tabindex="0"><th scope="row"><span translate="no">${esc(a.username)}</span>${a.role === "admin" ? ' <small>admin</small>' : ""}${a.active ? "" : " <small>disabled</small>"}${a.telegram_configured ? "" : ' <small title="No Telegram bot configured">no Telegram</small>'}</th><td>${seen ? esc(age(seen)) : "Never"}</td><td>${a.logins_30d}</td><td>${a.active_days_30d}</td><td title="${esc(a.search_keywords.join(", "))}">${a.searches_enabled}/${a.searches_total}</td><td>${a.alerts_sent_30d}</td><td>${a.opened_total}</td><td>${a.applied_total}</td><td>${a.median_alert_to_open_s == null ? "—" : duration(a.median_alert_to_open_s * 1000)}</td><td>${esc(automationCell(a.automation))}</td></tr>`;
       })
       .join("");
     if (activityUser) await loadActivityUser(activityUser);

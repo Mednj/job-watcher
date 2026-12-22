@@ -194,7 +194,11 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                     request.state.user = user
                     request.state.automation = automation
                     if automation:
-                        pass  # Not a visit by the person: leave their activity alone.
+                        # Not a visit by the person: counted apart from their own activity.
+                        try:
+                            activity.automation_call(request.app.state.store.db, user["id"])
+                        except Exception:
+                            logger.exception("Could not record automation usage")
                     elif request.headers.get("user-agent", "").startswith("job-watcher-mcp"):
                         # Requests the MCP server makes for an AI assistant (Claude...).
                         try:
@@ -708,16 +712,23 @@ def create_app(settings: Settings | None = None, run_monitor=True):
 
     @app.post("/api/automation-key", status_code=201)
     async def create_automation_key(request: Request):
+        store, user_id = request.app.state.store, request.state.user["id"]
+        replaced = store.automation_key(user_id) is not None
+        token = store.create_automation_key(user_id)
+        track(request, "automation_key_replaced" if replaced else "automation_key_created")
         # The only time the key itself is ever shown.
         return JSONResponse(
-            {"token": request.app.state.store.create_automation_key(request.state.user["id"])},
+            {"token": token},
             status_code=201,
             headers={"Cache-Control": "no-store"},
         )
 
     @app.delete("/api/automation-key")
     async def revoke_automation_key(request: Request):
-        return {"ok": request.app.state.store.revoke_automation_key(request.state.user["id"])}
+        revoked = request.app.state.store.revoke_automation_key(request.state.user["id"])
+        if revoked:
+            track(request, "automation_key_revoked")
+        return {"ok": revoked}
 
     @app.post("/api/applications/{job_key}")
     async def track_application(job_key: str, data: TrackingCreate, request: Request):

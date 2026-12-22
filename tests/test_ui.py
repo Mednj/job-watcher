@@ -1157,3 +1157,24 @@ def test_automation_key_is_shown_once_then_replaced_and_revoked(page):
     page.get_by_role("button", name="Revoke key").click()
     page.get_by_text("No key yet.").wait_for()
     assert field.input_value() == ""
+
+
+def test_admin_activity_page_shows_automation_use(page):
+    page.get_by_role("button", name="My applications").click()
+    page.locator("#automation-create").click()
+    page.locator("#automation-key").wait_for()
+    page.get_by_role("button", name="User activity").click()
+    page.locator("#activity-rows").get_by_text("Key created, not used").wait_for()
+    page.evaluate(
+        "key => fetch('/api/applications', {headers: {Authorization: 'Bearer ' + key}})",
+        page.evaluate(
+            "fetch('/api/automation-key', {method: 'POST', headers: {Authorization: 'Bearer ' "
+            "+ state.token}}).then(r => r.json()).then(d => d.token)"
+        ),
+    )
+    page.locator("#activity-refresh").click()
+    page.locator("#activity-rows").get_by_text("0 changes").wait_for()
+    page.locator("[data-activity-user]").first.click()
+    page.get_by_text("First automation use").wait_for()
+    if os.getenv("UI_SHOTS"):
+        page.screenshot(path=os.environ["UI_SHOTS"] + "/activity.png")

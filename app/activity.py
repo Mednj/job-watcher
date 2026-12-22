@@ -32,6 +32,10 @@ CREATE TABLE IF NOT EXISTS mcp_usage (
     day TEXT NOT NULL, endpoint TEXT NOT NULL, calls INTEGER NOT NULL DEFAULT 0,
     first_at REAL NOT NULL, last_at REAL NOT NULL, PRIMARY KEY(user_id, day, endpoint)
 );
+CREATE TABLE IF NOT EXISTS automation_usage (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    first_at REAL NOT NULL, last_at REAL NOT NULL
+);
 CREATE TABLE IF NOT EXISTS user_presence (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     day TEXT NOT NULL, minutes INTEGER NOT NULL DEFAULT 0,
@@ -147,6 +151,45 @@ def mcp_call(db, user_id, path, timezone, now=None):
                 "INSERT INTO user_activity(user_id,created_at,kind,detail) VALUES (?,?,?,?)",
                 (user_id, now, "mcp_first_use", "{}"),
             )
+
+
+def automation_call(db, user_id, now=None):
+    """Remember that an account's automation key was used, even once it is revoked."""
+    now = time.time() if now is None else now
+    with db:
+        first = not db.execute(
+            "SELECT 1 FROM automation_usage WHERE user_id=?", (user_id,)
+        ).fetchone()
+        db.execute(
+            "INSERT INTO automation_usage(user_id,first_at,last_at) VALUES (?,?,?) "
+            "ON CONFLICT(user_id) DO UPDATE SET last_at=excluded.last_at "
+            "WHERE excluded.last_at-last_at>=60",
+            (user_id, now, now),
+        )
+        if first:
+            db.execute(
+                "INSERT INTO user_activity(user_id,created_at,kind,detail) VALUES (?,?,?,?)",
+                (user_id, now, "automation_first_use", "{}"),
+            )
+
+
+def _automation_stats(db, user_id):
+    """Whether an account has a key, when it was used and how many statuses it changed."""
+    usage = db.execute(
+        "SELECT first_at,last_at FROM automation_usage WHERE user_id=?", (user_id,)
+    ).fetchone()
+    return {
+        "has_key": bool(
+            db.execute("SELECT 1 FROM automation_keys WHERE user_id=?", (user_id,)).fetchone()
+        ),
+        "first_used": usage["first_at"] if usage else None,
+        "last_used": usage["last_at"] if usage else None,
+        "changes": _scalar(
+            db,
+            "SELECT count(*) FROM application_events WHERE user_id=? AND kind='automation'",
+            (user_id,),
+        ),
+    }
 
 
 def _mcp_stats(db, user_id, now, timezone):
@@ -323,6 +366,7 @@ def _user_stats(db, user, now, timezone):
         "mcp_last_used": db.execute(
             "SELECT max(last_at) FROM mcp_usage WHERE user_id=?", (uid,)
         ).fetchone()[0],
+        "automation": _automation_stats(db, uid),
         "last_action": dict(last_action) if last_action else None,
     }
 
@@ -351,6 +395,7 @@ def overview(db, now=None, timezone="Europe/Paris"):
             ),
             "opened_30d": sum(a["opened_30d"] for a in accounts),
             "applied_total": sum(a["applied_total"] for a in accounts),
+            "automation_users": sum(1 for a in accounts if a["automation"]["last_used"]),
         },
         "accounts": accounts,
     }
