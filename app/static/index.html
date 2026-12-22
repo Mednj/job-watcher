@@ -373,8 +373,38 @@
           </div>
           <p class="footnote">
             Only offers you confirmed as applied and explicitly added appear
-            here. Update their status manually; Gmail sync is not connected.
+            here.
           </p>
+          <article class="panel" id="automation-panel">
+            <p class="eyebrow">AUTOMATION</p>
+            <h2>Let a tool update your statuses</h2>
+            <p class="muted">
+              Create a key for a tool such as n8n. It can only read your
+              applications and change their status. It cannot see your notes,
+              your searches, your settings or any other account.
+            </p>
+            <p class="muted" id="automation-state" aria-live="polite"></p>
+            <div class="hidden" id="automation-new">
+              <label
+                >Your new key
+                <span class="copy-row"
+                  ><input id="automation-key" readonly autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore value="" /><button
+                    class="secondary"
+                    type="button"
+                    id="automation-copy"
+                  >
+                    Copy
+                  </button></span
+                ></label
+              >
+              <p class="info-note compact">
+                Copy it now: it is never shown again.
+              </p>
+            </div>
+            <button class="secondary" type="button" id="automation-create">Create key</button>
+            <button class="secondary hidden" type="button" id="automation-revoke">Revoke key</button>
+            <p class="footnote">Changing your password also revokes the key.</p>
+          </article>
         </section>
         <section class="page" id="page-priority">
           <div class="heading-row">

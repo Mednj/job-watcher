@@ -24,6 +24,9 @@ SEEN_RETENTION_SECONDS = 14 * 86400
 EVENT_RETENTION_SECONDS = 90 * 86400
 
 
+AUTOMATION_PREFIX = "jwa_"
+
+
 class Store:
     # Only the owning account's linked searches can authorize an old queued offer.
     # Deleted searches retain their historical behavior; broader searches still qualify.
@@ -85,6 +88,11 @@ class Store:
                 token_hash TEXT PRIMARY KEY,
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 expires_at REAL NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS automation_keys (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                key_hash TEXT NOT NULL UNIQUE,
+                created_at REAL NOT NULL, last_used REAL
             );
             CREATE TABLE IF NOT EXISTS banned_recruiters (
                 name TEXT NOT NULL, normalized TEXT PRIMARY KEY, created_at REAL NOT NULL
@@ -330,6 +338,48 @@ class Store:
         with self.db:
             self.db.execute("DELETE FROM sessions WHERE token_hash=?", (session_hash(token),))
 
+    def create_automation_key(self, user_id):
+        """One key per account; a new key replaces the old one. Only its hash is kept."""
+        key = AUTOMATION_PREFIX + secrets.token_urlsafe(36)
+        with self.db:
+            self.db.execute(
+                "INSERT OR REPLACE INTO automation_keys(user_id,key_hash,created_at) "
+                "VALUES (?,?,?)",
+                (user_id, session_hash(key), time.time()),
+            )
+        return key
+
+    def automation_key(self, user_id):
+        row = self.db.execute(
+            "SELECT created_at,last_used FROM automation_keys WHERE user_id=?", (user_id,)
+        ).fetchone()
+        return dict(row) if row else None
+
+    def automation_user(self, key):
+        row = self.db.execute(
+            "SELECT users.*,automation_keys.last_used AS key_used FROM automation_keys "
+            "JOIN users ON users.id=automation_keys.user_id "
+            "WHERE key_hash=? AND users.active=1",
+            (session_hash(key),),
+        ).fetchone()
+        if not row:
+            return None
+        user, now = dict(row), time.time()
+        if now - (user.pop("key_used") or 0) >= 60:
+            with self.db:
+                self.db.execute(
+                    "UPDATE automation_keys SET last_used=? WHERE user_id=?", (now, user["id"])
+                )
+        return user
+
+    def revoke_automation_key(self, user_id):
+        with self.db:
+            return bool(
+                self.db.execute(
+                    "DELETE FROM automation_keys WHERE user_id=?", (user_id,)
+                ).rowcount
+            )
+
     def user(self, user_id):
         row = self.db.execute("SELECT * FROM users WHERE id=?", (user_id,)).fetchone()
         return dict(row) if row else None
@@ -372,6 +422,7 @@ class Store:
             )
             if updated and not active:
                 self.db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+                self.db.execute("DELETE FROM automation_keys WHERE user_id=?", (user_id,))
             return updated
 
     def change_password(self, user_id, current_password, new_password):
@@ -384,6 +435,7 @@ class Store:
                 (hash_password(new_password), user_id),
             )
             self.db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
+            self.db.execute("DELETE FROM automation_keys WHERE user_id=?", (user_id,))
         return True
 
     def telegram_settings(self, user_id):
@@ -1251,6 +1303,25 @@ class Store:
                     (update.status, update.notes, applied_on, time.time(), user_id, key),
                 )
                 self._tracking_event(key, user_id, "updated")
+        return self.tracked_application(key, user_id)
+
+    def update_tracking_status(self, key, user_id, status, version):
+        """Change only the progress, leaving the person's notes and date as they are."""
+        with self.db:
+            current = self.tracked_application(key, user_id)
+            if not current:
+                return None
+            # A retried request that already succeeded is not a conflict.
+            if current["status"] == status:
+                return current
+            result = self.db.execute(
+                "UPDATE application_tracking SET status=?,updated_at=?,version=version+1 "
+                "WHERE user_id=? AND job_key=? AND active=1 AND version=?",
+                (status, time.time(), user_id, key, version),
+            )
+            if not result.rowcount:
+                raise ValueError("This application changed. Read it again before updating.")
+            self._tracking_event(key, user_id, "automation")
         return self.tracked_application(key, user_id)
 
     def remove_tracking(self, key, user_id):

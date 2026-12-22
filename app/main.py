@@ -33,6 +33,7 @@ from app.models import (
     SynonymInput,
     TelegramSettings,
     TrackingCreate,
+    TrackingStatusUpdate,
     TrackingUpdate,
     UserCreate,
     normalize,
@@ -42,7 +43,7 @@ from app.performance import source_performance
 from app.preview import preview
 from app.providers import UNAVAILABLE
 from app.publication import publication_is_precise
-from app.store import Store
+from app.store import AUTOMATION_PREFIX, Store
 from app.telegram import DeliveryError, Telegram, detect_chats
 
 STATIC = Path(__file__).parent / "static"
@@ -76,6 +77,21 @@ def _normalize_origin(value: str) -> str | None:
         return f"{parsed.scheme.lower()}://{host}"
     except (ValueError, TypeError):
         return None
+
+
+def automation_allowed(method, path):
+    """The whole reach of an automation key: list, read one, change its status."""
+    parts = path.strip("/").split("/")
+    if parts[:2] != ["api", "applications"]:
+        return False
+    if method == "GET":
+        return len(parts) in (2, 3)
+    return method == "PUT" and len(parts) == 4 and parts[3] == "status"
+
+
+def for_automation(item):
+    """An application without what the person wrote for themselves."""
+    return {key: value for key, value in item.items() if key not in ("notes", "history")}
 
 
 def create_app(settings: Settings | None = None, run_monitor=True):
@@ -162,11 +178,24 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             if request.url.path not in ("/api/auth/login", "/api/auth/register"):
                 supplied = request.headers.get("authorization", "")
                 token = supplied[7:] if supplied.startswith("Bearer ") else ""
-                user = request.app.state.store.session_user(token)
+                automation = token.startswith(AUTOMATION_PREFIX)
+                if automation:
+                    # Checked before anything else: this key opens three routes and no more.
+                    user = request.app.state.store.automation_user(token)
+                    if user and not automation_allowed(request.method, request.url.path):
+                        return JSONResponse(
+                            {"detail": "This key can only read applications and update status"},
+                            status_code=403,
+                        )
+                else:
+                    user = request.app.state.store.session_user(token)
                 host = request.client.host if request.client else ""
                 if user:
                     request.state.user = user
-                    if request.headers.get("user-agent", "").startswith("job-watcher-mcp"):
+                    request.state.automation = automation
+                    if automation:
+                        pass  # Not a visit by the person: leave their activity alone.
+                    elif request.headers.get("user-agent", "").startswith("job-watcher-mcp"):
                         # Requests the MCP server makes for an AI assistant (Claude...).
                         try:
                             activity.mcp_call(
@@ -645,16 +674,50 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         limit: int = Query(default=50, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ):
-        return request.app.state.store.tracked_applications(
+        result = request.app.state.store.tracked_applications(
             request.state.user["id"], status, q, limit, offset
         )
+        if request.state.automation:
+            result["items"] = [for_automation(item) for item in result["items"]]
+        return result
 
     @app.get("/api/applications/{job_key}")
     async def application(job_key: str, request: Request):
         result = request.app.state.store.tracked_application(job_key, request.state.user["id"])
         if not result:
             raise HTTPException(404, "Tracked application not found")
-        return result
+        return for_automation(result) if request.state.automation else result
+
+    @app.put("/api/applications/{job_key}/status")
+    async def edit_application_status(
+        job_key: str, data: TrackingStatusUpdate, request: Request
+    ):
+        try:
+            result = request.app.state.store.update_tracking_status(
+                job_key, request.state.user["id"], data.status, data.version
+            )
+        except ValueError as exc:
+            raise HTTPException(409, str(exc)) from None
+        if not result:
+            raise HTTPException(404, "Tracked application not found")
+        return for_automation(result)
+
+    @app.get("/api/automation-key")
+    async def automation_key(request: Request):
+        return {"key": request.app.state.store.automation_key(request.state.user["id"])}
+
+    @app.post("/api/automation-key", status_code=201)
+    async def create_automation_key(request: Request):
+        # The only time the key itself is ever shown.
+        return JSONResponse(
+            {"token": request.app.state.store.create_automation_key(request.state.user["id"])},
+            status_code=201,
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.delete("/api/automation-key")
+    async def revoke_automation_key(request: Request):
+        return {"ok": request.app.state.store.revoke_automation_key(request.state.user["id"])}
 
     @app.post("/api/applications/{job_key}")
     async def track_application(job_key: str, data: TrackingCreate, request: Request):

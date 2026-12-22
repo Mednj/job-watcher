@@ -1117,3 +1117,31 @@ def test_offer_list_has_numbered_pages(page):
     if os.getenv("UI_SCREENSHOT"):
         page.locator("#jobs-pager").scroll_into_view_if_needed()
         page.screenshot(path=os.environ["UI_SCREENSHOT"], full_page=False)
+
+
+def test_automation_key_is_shown_once_then_replaced_and_revoked(page):
+    page.get_by_role("button", name="My applications").click()
+    page.get_by_text("No key yet.").wait_for()
+    page.locator("#automation-create").click()
+    field = page.locator("#automation-key")
+    field.wait_for()
+    first = field.input_value()
+    assert first.startswith("jwa_")
+    shots = os.getenv("UI_SHOTS")
+    if shots:
+        page.locator("#automation-panel").screenshot(path=f"{shots}/desktop.png")
+        page.set_viewport_size({"width": 390, "height": 844})
+        page.locator("#automation-panel").screenshot(path=f"{shots}/phone.png")
+        page.set_viewport_size({"width": 1440, "height": 1000})
+    # Leaving the page forgets the key; only its existence is shown afterwards.
+    page.get_by_role("button", name="Saved searches").click()
+    page.get_by_role("button", name="My applications").click()
+    page.get_by_role("button", name="Replace key").wait_for()
+    assert field.input_value() == "" and not field.is_visible()
+    page.on("dialog", lambda dialog: dialog.accept())
+    page.get_by_role("button", name="Replace key").click()
+    field.wait_for()
+    assert field.input_value() != first
+    page.get_by_role("button", name="Revoke key").click()
+    page.get_by_text("No key yet.").wait_for()
+    assert field.input_value() == ""
