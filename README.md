@@ -45,6 +45,9 @@ job before another candidate or captures every listing on a site.
 - **Separate accounts:** users register and sign in. Searches, job history,
   Telegram settings, application tracking, and blocked-company lists are private
   to each account. Administrators can disable accounts.
+- **Automation key:** each user can create one revocable key for a tool such as
+  n8n. It only lists that account's applications (without personal notes) and
+  changes their status; every other route refuses it.
 - **Flexible searches:** configure keywords, French location, contract and
   experience preferences, selected sources, and terms to exclude.
 - **Telegram alerts:** each user configures their own bot token and chat ID.

@@ -254,6 +254,13 @@ class TrackingUpdate(TrackingCreate):
     version: int = Field(ge=1)
 
 
+class TrackingStatusUpdate(BaseModel):
+    """What an automation may change: the progress, never notes or dates."""
+
+    status: Literal["applied", "interviewing", "offer_received", "rejected"]
+    version: int = Field(ge=1)
+
+
 class RecruiterBan(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 

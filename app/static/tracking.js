@@ -35,6 +35,7 @@ function clearTrackingWorkspace() {
   trackingState.offset = 0;
   trackingState.detail = null;
   trackingState.promptKey = null;
+  hideAutomationKey();
   for (const id of ["tracking-prompt", "tracking-detail"]) $(id).close();
   $("tracking-form").reset();
   $("tracking-list").replaceChildren();
@@ -139,7 +140,7 @@ async function openTracking(key) {
     $("tracking-history").innerHTML = item.history
       .map(
         (entry) =>
-          `<li><b>${esc({ added: "Added to tracking", readded: "Added again", removed: "Removed from tracking", updated: "Progress updated" }[entry.kind] || entry.kind)} · ${esc(applicationLabel(entry.status))}</b><small>${esc(date(entry.created_at))} · Applied: ${esc(calendarDate(entry.applied_on))}</small>${entry.notes ? `<p>${esc(entry.notes.slice(0, 200))}${entry.notes.length > 200 ? "…" : ""}</p>` : ""}</li>`,
+          `<li><b>${esc({ added: "Added to tracking", readded: "Added again", removed: "Removed from tracking", updated: "Progress updated", automation: "Updated by automation" }[entry.kind] || entry.kind)} · ${esc(applicationLabel(entry.status))}</b><small>${esc(date(entry.created_at))} · Applied: ${esc(calendarDate(entry.applied_on))}</small>${entry.notes ? `<p>${esc(entry.notes.slice(0, 200))}${entry.notes.length > 200 ? "…" : ""}</p>` : ""}</li>`,
       )
       .join("");
     if (!$("tracking-detail").open) $("tracking-detail").showModal();
@@ -254,4 +255,68 @@ $("tracking-prev").addEventListener("click", () => {
 $("tracking-next").addEventListener("click", () => {
   trackingState.offset += 50;
   refreshTracking();
+});
+
+// Automation key: lets a tool such as n8n read applications and set their status.
+async function loadAutomationKey() {
+  if (!state.token) return;
+  const token = state.token;
+  try {
+    const { key } = await api("automation-key");
+    if (token !== state.token) return;
+    $("automation-state").textContent = key
+      ? `Active since ${date(key.created_at)} · ${key.last_used ? `last used ${age(key.last_used)}` : "not used yet"}`
+      : "No key yet.";
+    $("automation-create").textContent = key ? "Replace key" : "Create key";
+    $("automation-create").dataset.replace = key ? "1" : "";
+    $("automation-revoke").classList.toggle("hidden", !key);
+  } catch (error) {
+    $("automation-state").textContent = error.message;
+  }
+}
+function hideAutomationKey() {
+  $("automation-key").value = "";
+  $("automation-new").classList.add("hidden");
+}
+document.addEventListener("click", (event) => {
+  if (!event.target.closest("[data-page]")) return;
+  hideAutomationKey();
+  if (event.target.closest('[data-page="applications"]')) loadAutomationKey();
+});
+$("automation-create").addEventListener("click", async () => {
+  if (
+    $("automation-create").dataset.replace &&
+    !confirm("Replace the key? The current one stops working immediately.")
+  )
+    return;
+  $("automation-create").disabled = true;
+  try {
+    const { token } = await api("automation-key", { method: "POST" });
+    $("automation-key").value = token;
+    $("automation-new").classList.remove("hidden");
+    await loadAutomationKey();
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    $("automation-create").disabled = false;
+  }
+});
+$("automation-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("automation-key").value);
+    toast("Key copied.");
+  } catch {
+    $("automation-key").select();
+  }
+});
+$("automation-revoke").addEventListener("click", async () => {
+  if (!confirm("Revoke the key? The automation stops working immediately.")) return;
+  try {
+    await api("automation-key", { method: "DELETE" });
+    hideAutomationKey();
+    await loadAutomationKey();
+    toast("Key revoked.");
+  } catch (error) {
+    toast(error.message, true);
+  }
 });
