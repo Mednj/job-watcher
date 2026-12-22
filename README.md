@@ -73,9 +73,9 @@ job before another candidate or captures every listing on a site.
 
 ## End-to-end architecture
 
-[![Job Watcher end to end: job boards, scanner, matching, alerts, check history, health monitor, on-call pager, Claude diagnosis agent, n8n workflow for application replies, MCP and the release path](docs/images/end-to-end-architecture.webp)](docs/images/end-to-end-architecture.png)
+![Job Watcher end to end: job boards, scanner, matching, alerts, check history, health monitor, on-call pager, Claude diagnosis agent, n8n workflow for application replies, MCP and the release path](docs/images/end-to-end-architecture.png)
 
-<sub>Source: [docs/diagrams/end-to-end-architecture.html](docs/diagrams/end-to-end-architecture.html), rendered with headless Chrome (animated WebP; click for the still PNG). Boxes marked NEW were added in December 2026.</sub>
+<sub>Made in Lucidchart.</sub>
 
 The goal is to be first to apply, never miss an offer, and never fail silently. One
 pass through the system, left to right:
@@ -120,7 +120,7 @@ pass through the system, left to right:
 
 ![Architecture: devices, Anthropic cloud, Cloudflare and the home server](docs/images/architecture.png)
 
-<sub>Made in Lucidchart: [editable version](https://lucid.app/lucidchart/a90eee33-0c9d-46e9-919d-7d346bd908aa/view). The n8n and Gmail boxes were added to this picture afterwards.</sub>
+<sub>Made in Lucidchart.</sub>
 
 Job Watcher runs on a **home server** (Ubuntu VM) with Docker Compose: the FastAPI
 app (dashboard, REST API, scanner, remote MCP endpoint) and a dedicated Chromium
@@ -164,14 +164,9 @@ Statuses no longer have to be updated by hand. The workflow in
 [n8n-gmail-job-watcher](https://github.com/Mednj/n8n-gmail-job-watcher) runs in n8n on the same home
 server:
 
-```mermaid
-flowchart LR
-    gmail["📧 Gmail<br/>new reply"] --> n8n["n8n workflow"]
-    n8n <-->|"outcome, company, job title"| claude["🤖 Claude Haiku"]
-    n8n -->|"GET /api/applications"| jw[("Job Watcher")]
-    n8n -->|"clear rejection:<br/>PUT .../status"| jw
-    n8n -->|"interview, offer or doubt"| tg["💬 Telegram"]
-```
+![An email reply is filtered, read by Claude Haiku and matched with the tracked applications; a clear rejection updates the status, anything else asks on Telegram](docs/images/n8n-application-replies.png)
+
+<sub>Made in Lucidchart.</sub>
 
 It signs in with the **automation key** from **My applications > Automation**: one per account,
 revocable, limited to listing that account's applications and changing their status. Job Watcher
