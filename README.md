@@ -48,6 +48,9 @@ job before another candidate or captures every listing on a site.
 - **Automation key:** each user can create one revocable key for a tool such as
   n8n. It only lists that account's applications (without personal notes) and
   changes their status; every other route refuses it.
+- **Statuses from your mailbox:** an [n8n workflow](https://github.com/Mednj/n8n-gmail-job-watcher)
+  uses that key to read recruiters' replies in Gmail and mark clear rejections; interviews and
+  doubtful cases are sent to you on Telegram ([how](#application-replies-n8n)).
 - **Flexible searches:** configure keywords, French location, contract and
   experience preferences, selected sources, and terms to exclude.
 - **Telegram alerts:** each user configures their own bot token and chat ID.
@@ -66,11 +69,11 @@ job before another candidate or captures every listing on a site.
   diagnosis a minute later ([on-call](docs/ONCALL.md)).
 - **Application progress:** explicitly opt in after confirming you applied, then
   manage statuses, dates, notes, and change history in **My applications**. Existing
-  applied offers are not added automatically. Gmail sync is not yet connected.
+  applied offers are not added automatically.
 
 ## End-to-end architecture
 
-[![Job Watcher end to end: job boards, scanner, matching, alerts, check history, health monitor, on-call pager, Claude diagnosis agent, MCP and the release path](docs/images/end-to-end-architecture.webp)](docs/images/end-to-end-architecture.png)
+[![Job Watcher end to end: job boards, scanner, matching, alerts, check history, health monitor, on-call pager, Claude diagnosis agent, n8n workflow for application replies, MCP and the release path](docs/images/end-to-end-architecture.webp)](docs/images/end-to-end-architecture.png)
 
 <sub>Source: [docs/diagrams/end-to-end-architecture.html](docs/diagrams/end-to-end-architecture.html), rendered with headless Chrome (animated WebP; click for the still PNG). Boxes marked NEW were added in December 2026.</sub>
 
@@ -87,7 +90,7 @@ pass through the system, left to right:
    Java also finds Spring) in strong, possible and near tiers, then cross-board dedupe so
    the same offer seen on two boards alerts once.
 3. **Alert.** Matches enter a **durable queue** and go out at once to each user's own
-   Telegram bot. Users' chats only ever get job offers, never service health.
+   Telegram bot. Job Watcher only sends offers there, never service health.
 4. **Watch.** Every check of every board is written to the **check history** (result,
    duration, error; 7 days in detail, 180 days hourly), visible under Monitoring > Check
    history.
@@ -104,7 +107,11 @@ pass through the system, left to right:
 7. **Ask.** Users open the dashboard in a browser, and Claude (desktop, web or phone) can
    query the same data through the read-only **MCP endpoint** `/mcp`, signed in with
    OAuth 2.1. See [AI agents (MCP)](#ai-agents-mcp).
-8. **Ship.** A pull request into `dev` is tested on GitHub's runners; the merge is checked
+8. **Follow up.** The **n8n workflow** on the same server picks up each new reply in Gmail, asks
+   Claude Haiku for the outcome, company and job title, and matches them to a tracked
+   application. One clear rejection updates the status through the REST API; anything else
+   is a Telegram message. See [Application replies (n8n)](#application-replies-n8n).
+9. **Ship.** A pull request into `dev` is tested on GitHub's runners; the merge is checked
    once more, promoted to `test`, `pre-prod` and `main` in one push, and deployed by a
    self-hosted runner on the server (database backup, rollback images, health check),
    live about 4 minutes after the merge. See [docs/CI_CD.md](docs/CI_CD.md).
@@ -113,7 +120,7 @@ pass through the system, left to right:
 
 ![Architecture: devices, Anthropic cloud, Cloudflare and the home server](docs/images/architecture.png)
 
-<sub>Made in Lucidchart: [editable version](https://lucid.app/lucidchart/a90eee33-0c9d-46e9-919d-7d346bd908aa/view).</sub>
+<sub>Made in Lucidchart: [editable version](https://lucid.app/lucidchart/a90eee33-0c9d-46e9-919d-7d346bd908aa/view). The n8n and Gmail boxes were added to this picture afterwards.</sub>
 
 Job Watcher runs on a **home server** (Ubuntu VM) with Docker Compose: the FastAPI
 app (dashboard, REST API, scanner, remote MCP endpoint) and a dedicated Chromium
@@ -150,6 +157,26 @@ connector**, URL `https://job-watcher.yndevs.com/mcp` (or your own host), then s
 
 The endpoint is enabled when `MCP_PUBLIC_URL` or `APP_PUBLIC_ORIGIN` holds the public
 HTTPS origin; `MCP_REMOTE=off` disables it.
+
+## Application replies (n8n)
+
+Statuses no longer have to be updated by hand. The workflow in
+[n8n-gmail-job-watcher](https://github.com/Mednj/n8n-gmail-job-watcher) runs in n8n on the same home
+server:
+
+```mermaid
+flowchart LR
+    gmail["📧 Gmail<br/>new reply"] --> n8n["n8n workflow"]
+    n8n <-->|"outcome, company, job title"| claude["🤖 Claude Haiku"]
+    n8n -->|"GET /api/applications"| jw[("Job Watcher")]
+    n8n -->|"clear rejection:<br/>PUT .../status"| jw
+    n8n -->|"interview, offer or doubt"| tg["💬 Telegram"]
+```
+
+It signs in with the **automation key** from **My applications > Automation**: one per account,
+revocable, limited to listing that account's applications and changing their status. Job Watcher
+itself never reads emails. A trial mode reports what would change before anything is updated. The
+workflow has its own tests and the same release path (`dev` → `test` → `pre-prod` → `main`).
 
 ## Source availability
 
