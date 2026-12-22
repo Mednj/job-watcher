@@ -66,16 +66,17 @@ const FR = {
   "Connector URL": "URL du connecteur",
   "Copy": "Copier",
   "AUTOMATION": "AUTOMATISATION",
-  "Let a tool update your statuses": "Laisser un outil mettre à jour vos statuts",
-  "Create a key for a tool such as n8n. It can only read your applications and change their status. It cannot see your notes, your searches, your settings or any other account.":
-    "Créez une clé pour un outil comme n8n. Elle permet seulement de lire vos candidatures et de changer leur statut. Elle ne donne accès ni à vos notes, ni à vos recherches, ni à vos réglages, ni à un autre compte.",
+  "Update your statuses automatically": "Mettre à jour vos statuts automatiquement",
+  "Connect an automation tool such as n8n so you don’t have to update statuses by hand. For example, your tool can read recruiters’ replies in your mailbox and mark an application as rejected. Job Watcher itself never reads your emails.":
+    "Connectez un outil d’automatisation comme n8n pour ne plus mettre à jour vos statuts à la main. Votre outil peut par exemple lire les réponses des recruteurs dans votre messagerie et passer une candidature en « refusée ». Job Watcher, lui, ne lit jamais vos e-mails.",
+  "To start, create a key and paste it into your tool. It works for your account only: it can read your tracked applications and change their status, nothing else. Changing your password revokes it.":
+    "Pour commencer, créez une clé et collez-la dans votre outil. Elle ne fonctionne que pour votre compte : elle permet de lire vos candidatures suivies et de changer leur statut, rien d’autre. Changer de mot de passe la révoque.",
   "No key yet.": "Aucune clé pour l’instant.",
   "Your new key": "Votre nouvelle clé",
   "Copy it now: it is never shown again.": "Copiez-la maintenant : elle ne sera plus affichée.",
   "Create key": "Créer une clé",
   "Replace key": "Remplacer la clé",
   "Revoke key": "Révoquer la clé",
-  "Changing your password also revokes the key.": "Changer de mot de passe révoque aussi la clé.",
   "Key copied.": "Clé copiée.",
   "Key revoked.": "Clé révoquée.",
   "Not used yet": "Pas encore utilisé",
