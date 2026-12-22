@@ -7,4 +7,4 @@ tzdata==2026.6
 # Claude incident diagnosis (app/diagnosis.py).
 anthropic==2.21.0
 # Remote MCP endpoint (/mcp). Pinned to a reviewed commit of the public MCP repository.
-job-watcher-mcp @ https://github.com/Mednj/mcp-integration-for-job-application/archive/f62ecd6d92f1e5b47313abb23283211bdd9423ef.tar.gz
+job-watcher-mcp @ https://github.com/Mednj/mcp-integration-for-job-application/archive/b1e404db255ccc75d6b61ef270db78f57be806d4.tar.gz
