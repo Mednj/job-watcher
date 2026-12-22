@@ -12,11 +12,9 @@ jobs:
       - name: Where n8n listens (changes nothing, prints no secrets)
         run: |
           set +e
-          echo "== n8n cli"
-          docker exec n8n-n8n-1 n8n --version
-          docker exec n8n-n8n-1 n8n --help 2>&1 | grep -iE 'workflow|usage' | head -30
-          for c in import:workflow export:workflow publish:workflow unpublish:workflow; do echo "-- $c"; docker exec n8n-n8n-1 n8n $c --help 2>&1 | grep -v '^$' | head -40; done
-          echo "-- runners"; ls -d ~/actions-runner* /opt/actions-runner* /home/*/actions-runner* 2>/dev/null; systemctl list-units --type=service --no-legend 2>/dev/null | grep -i 'actions.runner' | awk '{print $1,$3}'; whoami; groups
-          docker inspect n8n-n8n-1 --format '{{index .Config.Labels "com.docker.compose.project.working_dir"}} {{range .Mounts}}{{.Type}}:{{.Destination}} {{end}} health={{if .State.Health}}yes{{else}}no{{end}}'
-          docker inspect n8n-n8n-1 --format '{{range $k,$v := .NetworkSettings.Ports}}{{$k}}={{range $v}}{{.HostIp}}:{{.HostPort}} {{end}}{{end}}'
+          echo "== runner layout"
+          docker inspect n8n-n8n-1 --format '{{.Config.Image}} user={{.Config.User}}'
+          for u in $(systemctl list-units --type=service --no-legend | grep -o 'actions.runner[^ ]*'); do systemctl show "$u" -p User -p WorkingDirectory -p ExecStart --value | cut -c1-160; done
+          sudo -n true 2>/dev/null && echo "sudo: yes" || echo "sudo: no"
+          uname -m; cat ../../../bin/../.runner 2>/dev/null | grep -i version; ls -d "$RUNNER_TEMP/../../bin"* 2>/dev/null; command -v node || echo "no node on host"
           echo "== end"; exit 0
