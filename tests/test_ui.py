@@ -100,6 +100,13 @@ def test_dashboard_create_edit_remove_search(page):
     page.get_by_role("button", name="Saved searches").click()
     page.get_by_role("heading", name="UI smoke test", exact=True).wait_for()
     page.get_by_text("Paused", exact=True).wait_for()
+    alerts = page.get_by_role("switch", name="Telegram alerts", exact=True)
+    assert alerts.get_attribute("aria-checked") == "true"
+    alerts.click()
+    page.get_by_text("Telegram alerts off. New matches still appear").wait_for()
+    page.reload()
+    page.get_by_role("button", name="Saved searches").click()
+    page.locator('#searches [role="switch"][aria-checked="false"]').wait_for()
     page.get_by_role("button", name="Edit", exact=True).click()
     assert not page.locator("#search-linkedin").is_checked()
     page.locator("#search-linkedin").check()

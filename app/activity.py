@@ -300,7 +300,7 @@ def _user_stats(db, user, now, timezone):
     day7 = local_day(since7, timezone)
     state = db.execute(
         "SELECT "
-        "sum(status IN ('pending','sent','failed') AND detected_at>=?),"
+        "sum(status IN ('pending','sent','failed','muted') AND detected_at>=?),"
         "sum(status='sent' AND sent_at>=?),"
         "sum(status='sent'),"
         "sum(opened_at IS NOT NULL),"

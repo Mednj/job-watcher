@@ -1000,3 +1000,37 @@ pre {
 @media (min-width: 1100px) {
   #activity-kpis { grid-template-columns: repeat(5, 1fr); }
 }
+
+/* On/off switch (Telegram alerts of a saved search). */
+.switch {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 14px;
+  padding: 6px 0;
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.switch-track {
+  flex: none;
+  width: 36px;
+  height: 20px;
+  padding: 2px;
+  border-radius: 10px;
+  background: var(--faint);
+  transition: background 0.2s;
+}
+.switch-knob {
+  display: block;
+  width: 16px;
+  height: 16px;
+  border-radius: 8px;
+  background: #fff;
+  transition: transform 0.2s;
+}
+.switch[aria-checked="true"] .switch-track { background: var(--accent); }
+.switch[aria-checked="true"] .switch-knob { transform: translateX(16px); }

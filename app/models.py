@@ -329,6 +329,10 @@ class SynonymInput(BaseModel):
     terms: list[str] = Field(min_length=1, max_length=10)
 
 
+class SearchAlertsInput(BaseModel):
+    enabled: bool
+
+
 class TelegramSettings(BaseModel):
     bot_token: str = Field(default="", max_length=256)
     chat_id: str = Field(default="", max_length=128)
