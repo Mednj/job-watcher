@@ -4,6 +4,8 @@ import secrets
 import sqlite3
 import statistics
 import time
+from functools import lru_cache
+from hashlib import blake2b
 from pathlib import Path
 
 from app import activity
@@ -27,6 +29,13 @@ EVENT_RETENTION_SECONDS = 90 * 86400
 AUTOMATION_PREFIX = "jwa_"
 
 
+@lru_cache(maxsize=256)
+def _internship_search(config, priority):
+    return SearchInput.model_validate_json(config).model_copy(
+        update={"priority_companies": json.loads(priority or "[]")}
+    )
+
+
 class Store:
     # Only the owning account's linked searches can authorize an old queued offer.
     # Deleted searches retain their historical behavior; broader searches still qualify.
@@ -45,17 +54,27 @@ class Store:
         )
     )"""
 
-    @staticmethod
-    def _matches_internship_search(payload, config, priority="[]"):
-        search = SearchInput.model_validate_json(config).model_copy(
-            update={"priority_companies": json.loads(priority or "[]")}
-        )
-        return Job(**json.loads(payload)).matches(search)
+    # The feed asks this for every offer on each refresh. The answer depends only on its
+    # three arguments, so it is remembered under a short digest instead of the full texts.
+    MATCH_CACHE_SIZE = 50_000
+
+    def _matches_internship_search(self, payload, config, priority="[]"):
+        key = blake2b(
+            "\0".join((payload, config, priority or "[]")).encode(), digest_size=16
+        ).digest()
+        cached = self.match_cache.get(key)
+        if cached is None:
+            cached = Job(**json.loads(payload)).matches(_internship_search(config, priority))
+            if len(self.match_cache) >= self.MATCH_CACHE_SIZE:
+                self.match_cache.clear()
+            self.match_cache[key] = cached
+        return cached
 
     def __init__(self, path: str, bootstrap_password="", telegram_token="", telegram_chat_id=""):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        self.match_cache = {}
         self.db.create_function("normalize_company", 1, normalize, deterministic=True)
         self.db.create_function("job_fingerprint", 1, payload_fingerprint, deterministic=True)
         self.db.create_function(
@@ -66,6 +85,10 @@ class Store:
             "matches_internship_search", 3, self._matches_internship_search, deterministic=True
         )
         self.db.execute("PRAGMA journal_mode=WAL")
+        # With WAL, NORMAL flushes to disk at checkpoints instead of at every commit. A
+        # crash of the app loses nothing; a power cut can lose the last moments, never
+        # corrupt the file. Each flush takes about 65 ms on the server.
+        self.db.execute("PRAGMA synchronous=NORMAL")
         self.db.execute("PRAGMA foreign_keys=ON")
         # `jobs` is shared across accounts, so it is safe to copy its legacy delivery
         # state to admin only when upgrading a pre-account database. Detect that
@@ -243,6 +266,14 @@ class Store:
             self.db.execute("ALTER TABLE jobs ADD COLUMN fingerprint TEXT")
             self.db.execute("UPDATE jobs SET fingerprint=job_fingerprint(payload)")
         self.db.execute("CREATE INDEX IF NOT EXISTS jobs_fingerprint ON jobs(fingerprint)")
+        # The feed looks up an offer's searches: without this it reads the whole table
+        # once per offer.
+        self.db.execute("CREATE INDEX IF NOT EXISTS search_jobs_job ON search_jobs(job_key)")
+        # The delivery worker looks for pending alerts twice a second.
+        self.db.execute(
+            "CREATE INDEX IF NOT EXISTS user_job_state_pending "
+            "ON user_job_state(next_attempt) WHERE status='pending'"
+        )
         if "last_seen" not in user_state_columns:
             self.db.execute(
                 "ALTER TABLE user_job_state ADD COLUMN last_seen REAL NOT NULL DEFAULT 0"
@@ -608,6 +639,15 @@ class Store:
             )
             result.append(data)
         return result
+
+    def source_due(self, source, now):
+        """Cheap test, run twice a second per source, before loading any search."""
+        return self.db.execute(
+            "SELECT 1 FROM search_sources ss JOIN searches s ON s.id=ss.search_id "
+            "WHERE ss.source=? AND ss.next_check<=? "
+            "AND json_extract(s.config,'$.enabled') LIMIT 1",
+            (source, now),
+        ).fetchone() is not None
 
     def searches_for_source(self, source, user_id=None):
         result = []

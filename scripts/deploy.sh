@@ -63,6 +63,20 @@ metadata = {'database': path.name, 'sha256': digest, 'integrity': 'ok', 'image_t
 print(f'Verified backup: {path.name}; SHA-256 {digest}; rollback image tag {stamp}')
 PY
 fi
+# After a healthy deployment, keep the newest rollback images and drop the older ones.
+# Only this script's own timestamped tags are touched: never a hand-made tag, a running
+# image, a volume or a database backup. A failure here must not fail the deployment.
+clean_up() {
+  local keep="${ROLLBACK_IMAGES_TO_KEEP:-5}" service old
+  for service in watcher jobteaser-browser; do
+    old=$(docker image ls job-watcher-rollback --format '{{.Tag}}' \
+      | grep -E "^[0-9]{8}T[0-9]{6}Z-$service\$" | sort -r | tail -n "+$((keep + 1))") || true
+    for tag in $old; do docker image rm "job-watcher-rollback:$tag" >/dev/null || true; done
+  done
+  # Build steps unused for a week. The current ones are used by every deployment, so
+  # they stay: without them the browser image takes over 25 minutes to rebuild.
+  docker builder prune --force --filter until=168h | tail -1 || true
+}
 "${compose[@]}" up -d --build --force-recreate
 for attempt in $(seq 1 150); do
   ready=true
@@ -78,6 +92,7 @@ for attempt in $(seq 1 150); do
   done
   if [[ "$ready" == true ]]; then
     echo "Deployed $(git rev-parse --short HEAD): both services healthy"
+    clean_up || echo "Clean-up skipped" >&2
     exit 0
   fi
   sleep 2

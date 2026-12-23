@@ -52,7 +52,8 @@ environment configuration is printed or copied.
    ```
 
    Recreate both services because they share a network namespace. Keep the current
-   database and browser-profile volume. Do not run `down -v` or prune rollback images.
+   database and browser-profile volume. Do not run `down -v` or prune rollback
+   images by hand (each deployment already drops the old ones it made itself).
 4. Verify both services are healthy, the public dashboard responds, authenticated
    searches and job counts are intact, and source workers resume. New source offers
    during verification are normal; do not expect frozen counts.
