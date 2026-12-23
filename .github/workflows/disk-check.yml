@@ -13,6 +13,13 @@ jobs:
         run: |
           set +e
           b=ps5-deal-watcher-browser-1; echo "== start"
-          docker ps -a --format '{{.Names}}|{{.Status}}|{{.Image}}' | grep ps5; uptime; cat /proc/pressure/io
-          for c in web worker browser monitor; do echo "-- $c"; docker logs -t --tail 12 ps5-deal-watcher-$c-1 2>&1 | sed -E 's#https?://[^" ]+#URL#g' | cut -c1-240; docker inspect ps5-deal-watcher-$c-1 --format '{{range .State.Health.Log}}{{.Start}} {{.End}} exit={{.ExitCode}} {{printf "%.160s" .Output}}{{println}}{{end}}'; done
+          docker ps -a --format '{{.Names}}|{{.Status}}' | grep ps5; cat /proc/pressure/io
+          docker logs -t $b 2>&1 | grep -E 'check_started|check_completed|search_skipped|no_game_cards|launch_failed|search_failed|check_failed|browser_ready' | sed -E 's#https?://[^" ]+#URL#g' | cut -c12-330 | tail -20
+          docker exec -i ps5-deal-watcher-worker-1 python - <<'PY'
+          import sqlite3,time
+          c=sqlite3.connect('file:/data/watcher.sqlite3?mode=ro',uri=True);f=lambda t:time.strftime('%d %H:%M',time.gmtime(t or 0))
+          for r in c.execute('SELECT id,status,failures,next_at,last_success FROM sources'): print(r[0],r[1],'failures',r[2],'next',f(r[3]),'ok',f(r[4]))
+          for r in c.execute("SELECT started_at,ended_at,status,count,message FROM runs WHERE source='leboncoin' ORDER BY id DESC LIMIT 4"): print(f(r[0]),f(r[1]),r[2],r[3],r[4][:700])
+          PY
+          docker logs --tail 3 ps5-deal-watcher-backup-1 2>&1 | cut -c1-200
           date -u; echo "== end"; exit 0
