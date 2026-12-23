@@ -108,7 +108,9 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         + json.dumps(catalog)
         + "</script>",
     )
-    for asset in ("app.js", "tracking.js", "i18n.js", "style.css", "theme.css"):
+    for asset in (
+        "motion.js", "app.js", "tracking.js", "i18n.js", "style.css", "theme.css", "motion.css"
+    ):
         digest = hashlib.sha256((STATIC / asset).read_bytes()).hexdigest()[:12]
         dashboard_html = dashboard_html.replace(
             f'"/static/{asset}"', f'"/static/{asset}?v={digest}"'

@@ -108,7 +108,7 @@ def test_dashboard_create_edit_remove_search(page):
     page.locator("#search-contract").select_option("CDI")
     page.get_by_role("button", name="Save search", exact=True).click()
     page.get_by_role("heading", name="Edited search", exact=True).wait_for()
-    page.get_by_role("button", name="Remove", exact=True).click()
+    page.get_by_role("button", name="Remove", exact=True).click(delay=1100)
     page.get_by_role("heading", name="A focused search is a faster start.", exact=True).wait_for()
 
 
@@ -537,7 +537,7 @@ def test_application_tracking_flow_and_mobile_layout(page):
     page.locator(".tracking-history summary").click()
     assert page.locator("#tracking-history li").count() == 1
     assert page.locator("#tracking-history img").count() == 0
-    page.get_by_role("button", name="Remove from tracker", exact=True).click()
+    page.get_by_role("button", name="Remove from tracker", exact=True).click(delay=1100)
     page.get_by_role("heading", name="Your next chapter starts here", exact=True).wait_for()
     assert job["applied"]
     page.get_by_role("button", name="Opportunity radar").click()
@@ -1154,7 +1154,7 @@ def test_automation_key_is_shown_once_then_replaced_and_revoked(page):
     page.get_by_role("button", name="Replace key").click()
     field.wait_for()
     assert field.input_value() != first
-    page.get_by_role("button", name="Revoke key").click()
+    page.get_by_role("button", name="Revoke key").click(delay=1100)
     page.get_by_text("No key yet.").wait_for()
     assert field.input_value() == ""
 
@@ -1178,3 +1178,136 @@ def test_admin_activity_page_shows_automation_use(page):
     page.get_by_text("First automation use").wait_for()
     if os.getenv("UI_SHOTS"):
         page.screenshot(path=os.environ["UI_SHOTS"] + "/activity.png")
+
+
+def _add_search(page, name="Motion search"):
+    page.get_by_role("button", name="＋ New search", exact=True).first.click()
+    page.locator("#search-name").fill(name)
+    page.locator("#search-keywords").fill("cloud")
+    page.get_by_role("button", name="Save search", exact=True).click()
+    page.locator("#search-dialog").wait_for(state="hidden")
+    page.get_by_role("button", name="Saved searches").click()
+    page.get_by_role("heading", name=name, exact=True).wait_for()
+
+
+def test_removing_a_search_needs_a_full_hold(page):
+    _add_search(page)
+    deleted = []
+    page.on("request", lambda r: r.method == "DELETE" and deleted.append(r.url))
+    remove = page.locator('[data-search-action="delete"]')
+    # A click, or letting go early, only explains what to do.
+    remove.click()
+    page.locator("#toast").get_by_text("Hold the button to confirm.", exact=True).wait_for()
+    remove.click(delay=500)
+    # Sliding off the button cancels too.
+    remove.hover()
+    page.mouse.down()
+    page.mouse.move(5, 5)
+    page.wait_for_timeout(1100)
+    page.mouse.up()
+    # A refresh landing in the middle of a press does not swap the button away.
+    remove.hover()
+    page.mouse.down()
+    page.evaluate("document.querySelector('[data-search-action=delete]').dataset.same = '1'")
+    page.evaluate("refresh()")
+    page.wait_for_timeout(400)
+    assert remove.get_attribute("data-same") == "1"
+    page.mouse.up()
+    assert not deleted
+    # The keyboard works the same way.
+    remove.focus()
+    page.keyboard.down("Enter")
+    page.get_by_role("heading", name="A focused search is a faster start.", exact=True).wait_for()
+    page.keyboard.up("Enter")
+    assert len(deleted) == 1
+
+
+def test_hold_buttons_ask_when_the_click_has_no_press(page):
+    # Screen readers and voice control send a bare click and cannot hold.
+    _add_search(page)
+    answers = [False, True]
+    page.on("dialog", lambda d: d.accept() if answers.pop(0) else d.dismiss())
+    remove = page.locator('[data-search-action="delete"]')
+    remove.evaluate("(button) => button.click()")
+    assert remove.count() == 1
+    remove.evaluate("(button) => button.click()")
+    page.get_by_role("heading", name="A focused search is a faster start.", exact=True).wait_for()
+    assert not answers
+
+
+def test_check_button_fills_with_the_websites_already_checked(page):
+    _add_search(page)
+    status = page.evaluate("api('status')")
+    names = ["hellowork", "wttj"]
+    search = status["searches"][0]
+    search["source_statuses"] = [
+        {**search["source_statuses"][0], "source": name, "next_check": 0} for name in names
+    ]
+    status["sources"] = [{**s, "pacing_status": "normal"} for s in status["sources"]]
+    page.route("**/api/status", lambda route: route.fulfill(json=status))
+    page.route("**/api/searches/*/check", lambda route: route.fulfill(json={"ok": True}))
+    check = page.locator('[data-search-action="check"]')
+    size = check.bounding_box()
+    check.click()
+    page.locator(".is-progress").wait_for()
+    assert check.is_disabled()
+    search["source_statuses"][0]["next_check"] = time.time() + 60
+    page.wait_for_function(
+        "document.querySelector('.is-progress').style.getPropertyValue('--progress') === '0.5'"
+    )
+    # A refresh rebuilds the cards, but the bar carries on and nothing around it moves.
+    page.evaluate("refresh()")
+    page.wait_for_timeout(300)
+    assert page.locator(".is-progress").count() == 1
+    assert check.bounding_box()["width"] == size["width"]
+    search["source_statuses"][1]["next_check"] = time.time() + 60
+    page.get_by_role("button", name="✓ Checked", exact=True).wait_for()
+    page.get_by_role("button", name="Check all websites", exact=True).wait_for()
+    assert check.is_enabled()
+
+
+def test_skeleton_covers_a_slow_feed_and_leaves_after_success_or_error(page):
+    held = []
+    page.route("**/api/jobs?*", lambda route: held.append(route))
+    page.get_by_role("button", name="Alerted", exact=True).click()
+    page.locator("#jobs-stage.loading").wait_for()
+    # The answer to an older request must not uncover the feed; the new one must.
+    deadline = time.monotonic() + 10
+    while page.locator("#jobs-stage.loading").count() and time.monotonic() < deadline:
+        while held:
+            held.pop(0).fulfill(json=[])
+        page.wait_for_timeout(100)
+    assert page.locator("#jobs-stage.loading").count() == 0
+    page.wait_for_timeout(700)
+    assert page.locator(".skeleton").is_hidden()
+    page.unroute("**/api/jobs?*")
+    page.route("**/api/jobs?*", lambda route: (
+        page.wait_for_timeout(400), route.fulfill(status=500, json={"detail": "Down"})))
+    page.get_by_role("button", name="All discovered", exact=True).click()
+    page.get_by_text("Down", exact=True).wait_for()
+    page.wait_for_timeout(700)
+    assert page.locator(".skeleton").is_hidden() and page.locator("#jobs").is_visible()
+
+
+def test_offer_search_unrolls_and_the_tab_pill_follows(page):
+    box = page.locator("#job-query")
+    clip = "getComputedStyle(document.getElementById('job-query')).clipPath"
+    assert "188px" in page.evaluate(clip)
+    before = page.locator("#source-filter").bounding_box()
+    box.click(position={"x": 210, "y": 18})
+    page.wait_for_function(f"{clip}.includes('-4px')")
+    assert page.locator("#source-filter").bounding_box() == before
+    box.fill("devops")
+    page.locator("h1").first.click()
+    page.wait_for_timeout(500)
+    assert "-4px" in page.evaluate(clip)  # an active filter never hides
+    tab = page.get_by_role("button", name="Near misses", exact=True)
+    tab.click()
+    page.wait_for_timeout(500)
+    pill, target = page.locator(".feed-tabs .glide-pill").bounding_box(), tab.bounding_box()
+    assert all(abs(pill[k] - target[k]) < 1 for k in pill)
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.wait_for_timeout(500)
+    assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
+    pill, target = page.locator(".feed-tabs .glide-pill").bounding_box(), tab.bounding_box()
+    assert all(abs(pill[k] - target[k]) < 1 for k in pill)

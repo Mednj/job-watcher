@@ -9,6 +9,7 @@ const state = {
   refreshPending: false,
   page: 1,
   total: 0,
+  feedView: 0,
 };
 // Numbered pages for the offer list, so a burst of new offers never pushes older ones out of reach.
 const JOBS_PER_PAGE = 50;
@@ -390,12 +391,22 @@ function renderPager() {
     .join("");
   pager.innerHTML = `<button class="pager-step" data-jobs-page="${current - 1}"${current === 1 ? " disabled" : ""} aria-label="Previous page">‹ Previous</button><span class="pager-numbers">${buttons}</span><button class="pager-step" data-jobs-page="${current + 1}"${current === last ? " disabled" : ""} aria-label="Next page">Next ›</button><span class="pager-range muted">${from}–${to} of ${state.total}</span>`;
 }
+// A new view of the feed: cover the old offers if the answer is not instant.
+function coverFeed() {
+  state.feedView++;
+  Motion.showSkeleton(150);
+}
+function changeFeed() {
+  coverFeed();
+  return resetJobsPage();
+}
 function goToJobsPage(n) {
   const last = Math.max(1, Math.ceil(state.total / JOBS_PER_PAGE));
   const target = Math.min(Math.max(1, n), last);
   if (target === state.page) return;
   state.page = target;
   document.querySelector(".feed-header")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  coverFeed();
   void refresh();
 }
 function resetJobsPage() {
@@ -485,6 +496,8 @@ function pacingDescription(source) {
   return "";
 }
 function renderSearches() {
+  // Rebuilding the cards now would cut off a press or a sliding switch.
+  if (Motion.busy()) return Motion.whenIdle(renderSearches);
   const searches = state.status.searches;
   // Keep expanded website lists open across the periodic re-render.
   const openSearchSources = new Set(
@@ -510,13 +523,54 @@ function renderSearches() {
             .join("");
           const attention = s.enabled ? s.source_statuses.filter((t) => t.error && !isUnavailable(t.source)).length : 0;
           const websites = `<details class="search-sources" data-search-sources="${s.id}"${attention ? " data-auto-open" : ""}${openSearchSources.has(String(s.id)) || (attention && !closedSearchSources.has(String(s.id))) ? " open" : ""}><summary>Tracked websites <span class="muted">${trackedStatuses.length}</span>${attention ? `<span class="search-sources-alert">${attention} need${attention === 1 ? "s" : ""} attention</span>` : ""}</summary>${health}</details>`;
-          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3 translate="no">${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b translate="no">${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.sources.includes("linkedin") ? " (LinkedIn: shared schedule)" : ""}${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${websites}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
+          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3 translate="no">${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b translate="no">${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.sources.includes("linkedin") ? " (LinkedIn: shared schedule)" : ""}${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${websites}<div class="button-row"><button class="secondary" data-search-action="check" data-label="Check all websites" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-hold title="Hold to confirm" data-id="${s.id}">Remove</button></div></article>`;
         })
         .join("")
     : empty(
         "A focused search is a faster start.",
         "Choose your keyword and contract, then select the websites to monitor together.",
       );
+  // A running check keeps its own button, so its bar carries on where it was.
+  for (const [id, button] of checkRuns)
+    $("searches").querySelector(`[data-search-action="check"][data-id="${id}"]`)?.replaceWith(button);
+}
+// "Check all websites" fills up as the scanner gets through the search's websites.
+const checkRuns = new Map();
+const CHECK_LIMIT_MS = 45000;
+async function runCheck(id, button) {
+  checkRuns.set(id, button);
+  const bar = Motion.progress(button);
+  try {
+    await api(`searches/${id}/check`, { method: "POST" });
+    toast("Check queued. Platform cooldowns still apply.");
+    const started = Date.now();
+    let left = 1, waiting = 0;
+    while (left && Date.now() - started < CHECK_LIMIT_MS) {
+      const status = await api("status");
+      const search = status.searches.find((x) => x.id === id);
+      if (!search) break;
+      // LinkedIn has its own shared schedule, and a board that is cooling down
+      // may take many minutes: neither is waited for.
+      const expected = search.source_statuses.filter(
+        ({ source }) =>
+          source !== "linkedin" &&
+          !isUnavailable(source) &&
+          status.sources.find((x) => x.source === source)?.pacing_status !== "cooling_down",
+      );
+      waiting = search.source_statuses.filter(({ source }) => !isUnavailable(source)).length - expected.length;
+      // The request sets next_check to 0; the scanner moves it on after each website.
+      left = expected.filter((x) => !x.next_check).length;
+      bar.set(expected.length ? 1 - left / expected.length : 1);
+      if (left) await new Promise((resolve) => setTimeout(resolve, 2000));
+    }
+    await refresh();
+    await bar.finish(left || waiting ? "✓ Check queued" : "✓ Checked");
+  } catch (error) {
+    toast(error.message, true);
+    await bar.finish(button.dataset.label);
+  } finally {
+    checkRuns.delete(id);
+  }
 }
 async function refresh() {
   if (state.refreshing) {
@@ -524,6 +578,8 @@ async function refresh() {
     return;
   }
   state.refreshing = true;
+  const view = state.feedView;
+  if (!state.status && state.token) Motion.showSkeleton();
   try {
     const params = new URLSearchParams({
       limit: String(JOBS_PER_PAGE),
@@ -558,6 +614,8 @@ async function refresh() {
     state.total = total || jobs.length;
     renderStatus();
     renderJobs();
+    // These offers answer an older tab or page: keep the cover for the next answer.
+    if (view === state.feedView) Motion.revealContent();
     maybeAutoGuide();
     await refreshBans();
     await refreshPriority();
@@ -565,6 +623,7 @@ async function refresh() {
   } catch (error) {
     $("worker-label").textContent = error.message;
     $("worker-dot").classList.add("error");
+    Motion.revealContent();
   } finally {
     state.refreshing = false;
     if (state.refreshPending) {
@@ -712,7 +771,7 @@ document.addEventListener("click", async (event) => {
     document
       .querySelectorAll("[data-status]")
       .forEach((el) => el.classList.toggle("active", el === button));
-    await resetJobsPage();
+    await changeFeed();
   }
   if (button.dataset.searchAction) {
     const s = state.status.searches.find(
@@ -724,15 +783,15 @@ document.addEventListener("click", async (event) => {
       searchDialog(s);
       return;
     }
+    if (action === "check") {
+      await runCheck(s.id, button);
+      return;
+    }
     button.disabled = true;
     try {
       if (action === "delete") {
         await api(`searches/${s.id}`, { method: "DELETE" });
         toast("Search removed. Discovered jobs are kept.");
-      }
-      if (action === "check") {
-        await api(`searches/${s.id}/check`, { method: "POST" });
-        toast("Check queued. Platform cooldowns still apply.");
       }
       if (action === "toggle") {
         await api(`searches/${s.id}`, {
@@ -1263,14 +1322,14 @@ $("logout").addEventListener("click", async () => {
     $("auth-dialog").showModal();
   }
 });
-$("source-filter").addEventListener("change", resetJobsPage);
-$("publication-sort").addEventListener("change", resetJobsPage);
+$("source-filter").addEventListener("change", changeFeed);
+$("publication-sort").addEventListener("change", changeFeed);
 $("posted-filter").addEventListener("change", () => {
   // The date filter uses the publication date, so list by that date too (LinkedIn
   // does the same); otherwise the page looks out of order against the filter.
   if ($("posted-filter").value && $("publication-sort").value === "discovered_desc")
     $("publication-sort").value = "published_desc";
-  return resetJobsPage();
+  return changeFeed();
 });
 let queryTimer;
 $("job-query").addEventListener("input", () => {

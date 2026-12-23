@@ -374,6 +374,7 @@ input::placeholder {
   padding: 3px 9px;
   font-size: 12px;
   font-weight: 600;
+  white-space: nowrap;
 }
 .count.new {
   background: var(--accent-grad);

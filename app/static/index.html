@@ -7,7 +7,9 @@
     <title>Job Watcher · Your next move</title>
     <link rel="stylesheet" href="/static/style.css" />
     <link rel="stylesheet" href="/static/theme.css" />
+    <link rel="stylesheet" href="/static/motion.css" />
     <!-- employer-catalog -->
+    <script src="/static/motion.js" defer></script>
     <script src="/static/app.js" defer></script>
     <script src="/static/tracking.js" defer></script>
     <script src="/static/i18n.js" defer></script>
@@ -162,13 +164,13 @@
             <div class="feed-tools">
               <label class="sr-only" for="job-query"
                 >Search discovered jobs</label
-              ><input
+              ><span class="search-expand"><input
                 type="search"
                 id="job-query"
                 name="jw-job-filter"
                 autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
                 placeholder="Search title, company…"
-              /><label class="sr-only" for="source-filter"
+              /></span><label class="sr-only" for="source-filter"
                 >Filter by platform</label
               ><select id="source-filter">
                 <option value="">All platforms</option>
@@ -215,7 +217,16 @@
             ><button data-status="failed">Delivery failed</button
             ><button data-status="history">All history</button>
           </div>
-          <div id="jobs" class="jobs"></div>
+          <div id="jobs-stage" class="jobs-stage">
+            <div id="jobs" class="jobs"></div>
+            <div class="skeleton" aria-hidden="true">
+              <div class="skeleton-card"><i></i><i></i><i></i><i></i></div>
+              <div class="skeleton-card"><i></i><i></i><i></i><i></i></div>
+              <div class="skeleton-card"><i></i><i></i><i></i><i></i></div>
+              <div class="skeleton-card"><i></i><i></i><i></i><i></i></div>
+              <div class="skeleton-card"><i></i><i></i><i></i><i></i></div>
+            </div>
+          </div>
           <nav id="jobs-pager" class="jobs-pager" aria-label="Offer pages" hidden></nav>
           <p class="footnote">
             The first scan sends your initial matches. Later scans alert only on
@@ -365,7 +376,7 @@
               </p>
             </div>
             <button class="secondary" type="button" id="automation-create">Create key</button>
-            <button class="secondary hidden" type="button" id="automation-revoke">Revoke key</button>
+            <button class="secondary hidden" type="button" id="automation-revoke" data-hold title="Hold to confirm">Revoke key</button>
           </article>
           <div
             id="tracking-summary"
@@ -379,14 +390,14 @@
               <label class="sr-only" for="tracking-query"
                 >Search tracked applications</label
               >
-              <input
+              <span class="search-expand"><input
                 id="tracking-query"
                 name="jw-tracking-filter"
                 autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
                 type="search"
                 maxlength="200"
                 placeholder="Search role or company…"
-              />
+              /></span>
               <label class="sr-only" for="tracking-filter"
                 >Filter application status</label
               >
@@ -592,6 +603,8 @@
                     class="secondary"
                     type="button"
                     id="disconnect-telegram"
+                    data-hold
+                    title="Hold to confirm"
                   >
                     Disconnect
                   </button>
@@ -947,7 +960,7 @@
         </p>
         <p class="preview-note" id="search-preview" aria-live="polite"></p>
         <label class="checkbox-row"
-          ><input type="checkbox" id="search-enabled" checked /> Start
+          ><input type="checkbox" role="switch" class="switch" id="search-enabled" checked /> Start
           monitoring this search</label
         >
         <p class="field-help">
@@ -1278,7 +1291,7 @@
             Removing keeps the offer marked Applied. Adding it again restores
             its saved progress and notes.
           </p>
-          <button class="text-button" id="tracking-remove" type="button">
+          <button class="text-button" id="tracking-remove" type="button" data-hold title="Hold to confirm">
             Remove from tracker
           </button>
         </div>
