@@ -427,6 +427,7 @@ function renderJobs() {
     failed: ["Delivery failed", "warning"],
     near_miss: ["Near miss · not alerted", "idle"],
     duplicate: ["Already alerted from another board", "idle"],
+    muted: ["Telegram off for this search", "idle"],
   };
   const now = Date.now() / 1000;
   const newCount = state.jobs.filter((job) => isNewJob(job)).length;
@@ -510,7 +511,7 @@ function renderSearches() {
             .join("");
           const attention = s.enabled ? s.source_statuses.filter((t) => t.error && !isUnavailable(t.source)).length : 0;
           const websites = `<details class="search-sources" data-search-sources="${s.id}"${attention ? " data-auto-open" : ""}${openSearchSources.has(String(s.id)) || (attention && !closedSearchSources.has(String(s.id))) ? " open" : ""}><summary>Tracked websites <span class="muted">${trackedStatuses.length}</span>${attention ? `<span class="search-sources-alert">${attention} need${attention === 1 ? "s" : ""} attention</span>` : ""}</summary>${health}</details>`;
-          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3 translate="no">${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b translate="no">${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.sources.includes("linkedin") ? " (LinkedIn: shared schedule)" : ""}${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${websites}<div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
+          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3 translate="no">${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b translate="no">${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.sources.includes("linkedin") ? " (LinkedIn: shared schedule)" : ""}${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${websites}<button class="switch" type="button" role="switch" aria-checked="${s.telegram_alerts}" data-search-action="telegram" data-id="${s.id}" title="${s.telegram_alerts ? "New matches are sent to Telegram" : "New matches only appear on your radar"}"><span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>Telegram alerts</button><div class="button-row"><button class="secondary" data-search-action="check" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-id="${s.id}">Remove</button></div></article>`;
         })
         .join("")
     : empty(
@@ -733,6 +734,24 @@ document.addEventListener("click", async (event) => {
       if (action === "check") {
         await api(`searches/${s.id}/check`, { method: "POST" });
         toast("Check queued. Platform cooldowns still apply.");
+      }
+      if (action === "telegram") {
+        const enabled = !s.telegram_alerts;
+        button.setAttribute("aria-checked", String(enabled));
+        try {
+          await api(`searches/${s.id}/telegram`, {
+            method: "PUT",
+            body: JSON.stringify({ enabled }),
+          });
+        } catch (error) {
+          button.setAttribute("aria-checked", String(!enabled));
+          throw error;
+        }
+        toast(
+          enabled
+            ? "Telegram alerts on for this search."
+            : "Telegram alerts off. New matches still appear on your radar.",
+        );
       }
       if (action === "toggle") {
         await api(`searches/${s.id}`, {
@@ -977,6 +996,8 @@ const activityLabels = {
   search_updated: "Edited a search",
   search_deleted: "Deleted a search",
   search_checked: "Asked for a check now",
+  search_alerts_on: "Turned Telegram alerts on for a search",
+  search_alerts_off: "Turned Telegram alerts off for a search",
   feed_query: "Searched the feed",
   opened: "Opened an offer",
   applied: "Marked as applied",

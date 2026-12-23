@@ -25,7 +25,7 @@ def source_performance(store, user_id, now=None):
         "SELECT jobs.source,jobs.payload,jobs.last_seen,state.status,state.detected_at,"
         "state.sent_at FROM user_job_state state JOIN jobs ON jobs.key=state.job_key "
         "WHERE state.user_id=? AND state.detected_at>=? "
-        "AND state.status IN ('pending','sent','failed','duplicate')",
+        "AND state.status IN ('pending','sent','failed','muted','duplicate')",
         (user_id, since),
     )
     for source, payload, last_seen, status, detected_at, sent_at in rows:
