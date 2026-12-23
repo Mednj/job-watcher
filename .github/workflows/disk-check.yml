@@ -1,4 +1,4 @@
-name: Find n8n (read-only, one-off)
+name: Resource check (read-only)
 on:
   push:
     branches: [ops/disk-check]
@@ -7,14 +7,25 @@ permissions:
 jobs:
   look:
     runs-on: [self-hosted, Linux, X64, job-watcher]
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
-      - name: Where n8n listens (changes nothing, prints no secrets)
+      - name: What uses memory, CPU and disk (changes nothing, prints no secrets)
         run: |
           set +e
-          echo "== runner layout"
-          docker inspect n8n-n8n-1 --format '{{.Config.Image}} user={{.Config.User}}'
-          for u in $(systemctl list-units --type=service --no-legend | grep -o 'actions.runner[^ ]*'); do systemctl show "$u" -p User -p WorkingDirectory -p ExecStart --value | cut -c1-160; done
-          sudo -n true 2>/dev/null && echo "sudo: yes" || echo "sudo: no"
-          uname -m; cat ../../../bin/../.runner 2>/dev/null | grep -i version; ls -d "$RUNNER_TEMP/../../bin"* 2>/dev/null; command -v node || echo "no node on host"
+          echo "== host"; nproc; uptime; free -m; df -h / /var/lib/docker /opt 2>/dev/null; df -i / | tail -1; cat /proc/sys/vm/swappiness; cat /proc/pressure/memory /proc/pressure/cpu /proc/pressure/io
+          echo "== vmstat"; vmstat 3 5
+          echo "== containers"; docker ps -a --format '{{.Names}}|{{.Image}}|{{.Status}}|{{.Size}}'
+          echo "== stats 1"; docker stats --no-stream --format '{{.Name}}|cpu {{.CPUPerc}}|mem {{.MemUsage}}|io {{.BlockIO}}|pids {{.PIDs}}'
+          sleep 20; echo "== stats 2"; docker stats --no-stream --format '{{.Name}}|cpu {{.CPUPerc}}|mem {{.MemUsage}}'
+          echo "== limits, log settings, restarts"; docker ps -q | xargs docker inspect --format '{{.Name}} mem={{.HostConfig.Memory}} cpus={{.HostConfig.NanoCpus}} shm={{.HostConfig.ShmSize}} log={{.HostConfig.LogConfig.Type}} {{.HostConfig.LogConfig.Config}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}'
+          echo "== docker disk"; docker system df; echo "-- images"; docker images -a --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}|{{.CreatedSince}}'
+          echo "-- dangling: $(docker images -qf dangling=true | wc -l)"
+          echo "-- volumes"; docker system df -v --format '{{range .Volumes}}{{.Name}}|{{.Links}}|{{.Size}}{{"\n"}}{{end}}'
+          echo "-- build cache"; docker buildx du 2>/dev/null | tail -4; docker buildx ls 2>/dev/null
+          cat /etc/docker/daemon.json 2>/dev/null || echo "no daemon.json"
+          echo "== processes by memory (names only)"; ps -eo user:14,rss,pcpu,etimes,comm --sort=-rss | head -25
+          echo "== runners and services"; systemctl list-units --type=service --state=running --no-legend | awk '{print $1}' | tr '\n' ' '; echo; systemctl list-timers --no-legend 2>/dev/null | awk '{print $(NF-1)}' | tr '\n' ' '
+          echo; echo "== folders"; for d in /opt/* /home/* /var/log /var/cache/apt /var/lib/docker /var/lib/snapd /snap /tmp /swap.img /swapfile; do timeout 40 du -sxh "$d" 2>/dev/null | tail -1; done
+          timeout 60 du -xh --max-depth=3 "$(dirname "$(dirname "$RUNNER_TEMP")")" 2>/dev/null | sort -h | tail -15
+          journalctl --disk-usage 2>/dev/null; crontab -l 2>/dev/null | wc -l; date
           echo "== end"; exit 0
