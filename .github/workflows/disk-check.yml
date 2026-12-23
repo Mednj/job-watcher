@@ -9,29 +9,37 @@ jobs:
     runs-on: [self-hosted, Linux, X64, job-watcher]
     timeout-minutes: 10
     steps:
-      - name: Which code uses the processor (changes nothing, prints no secrets)
+      - name: PS5 source health, then load (changes nothing, prints no secrets)
         run: |
           set +e
-          w=job-watcher-watcher-1
-          cat > "$RUNNER_TEMP/p.sh" <<'SH'
-          pip install -q --root-user-action=ignore py-spy 2>&1 | tail -1
-          for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = python ] && tr '\0' ' ' < $d/cmdline | grep -q 'uvicorn app.main' && p=${d#/proc/}; done
-          echo "pid ${p:-none}"
-          py-spy record --nonblocking -d 60 -r 40 -p $p -f raw -o /tmp/o 2>&1 | tail -3 | cut -c1-200
-          python /s/p.py
-          SH
-          cat > "$RUNNER_TEMP/p.py" <<'PY'
-          import collections
-          leaf=collections.Counter();inc=collections.Counter();n=0
-          for l in open("/tmp/o"):
-              s,c=l.rsplit(" ",1);c=int(c);n+=c;f=s.split(";");leaf[f[-1]]+=c
-              for x in set(f): inc[x]+=c
-          print("samples",n);print("-- self")
-          for k,c in leaf.most_common(30): print(f"{c/n:6.1%} {k}")
-          print("-- with callees, app code")
-          for k,c in [q for q in inc.most_common(900) if "app/" in q[0]][:50]: print(f"{c/n:6.1%} {k}")
+          docker exec -i ps5-deal-watcher-worker-1 python - <<'PY'
+          import sqlite3,time,collections
+          c=sqlite3.connect('file:/data/watcher.sqlite3?mode=ro',uri=True);n=time.time()
+          ago=lambda t:'never' if not t else f'{(n-t)/3600:.1f} h ago' if t<=n else f'in {(t-n)/3600:.1f} h'
+          print('== ps5 sources')
+          for r in c.execute('SELECT id,enabled,status,message,last_success,next_at,failures FROM sources'): print(r[0],'on' if r[1] else 'off',r[2],'| last success',ago(r[4]),'| next',ago(r[5]),'| failures',r[6],'|',r[3][:220])
+          print('== runs per source and day')
+          for r in c.execute("SELECT source,date(started_at,'unixepoch') d,status,COUNT(*),SUM(count) FROM runs WHERE started_at>? GROUP BY 1,2,3 ORDER BY 1,2",(n-12*86400,)): print(*r)
+          print('== last failures')
+          for r in c.execute("SELECT source,started_at,ended_at,status,count,message FROM runs WHERE status NOT IN ('ok','success') ORDER BY id DESC LIMIT 12"): print(r[0],ago(r[1]),f'{(r[2] or r[1])-r[1]:.0f}s',r[3],r[4],r[5][:200])
+          print('== last leboncoin runs')
+          for r in c.execute("SELECT started_at,ended_at,status,count,message FROM runs WHERE source='leboncoin' ORDER BY id DESC LIMIT 12"): print(ago(r[0]),f'{(r[1] or r[0])-r[0]:.0f}s',r[2],r[3],r[4][:160])
+          print('== watches',c.execute('SELECT COUNT(*),MIN(next_at),MAX(next_at) FROM watches').fetchone()[0], [ago(x[0]) for x in c.execute('SELECT next_at FROM watches ORDER BY next_at')][:12])
+          print('== alerts by state',c.execute('SELECT state,COUNT(*) FROM events GROUP BY 1').fetchall(),'last sent',ago(c.execute("SELECT MAX(at) FROM attempts WHERE success=1").fetchone()[0]))
+          print('== listings per source',[(r[0],r[1],ago(r[2]),ago(r[3])) for r in c.execute('SELECT source,COUNT(*),MAX(first_at),MAX(last_at) FROM listings GROUP BY 1')])
+          print('== incidents',[(r[0],r[1],ago(r[2])) for r in c.execute('SELECT key,title,since FROM monitor_incidents WHERE active=1')])
           PY
-          docker run --rm --pid=container:$w --cap-add SYS_PTRACE --user 0 -v "$RUNNER_TEMP/p.sh:/s/p.sh:ro" -v "$RUNNER_TEMP/p.py:/s/p.py:ro" python:3.13-slim sh /s/p.sh
-          echo "== health check"; for i in 1 2 3; do a=$(date +%s%N); docker exec $w python -c 'import urllib.request; urllib.request.urlopen("http://127.0.0.1:8000/", timeout=3)'; b=$(date +%s%N); docker exec $w true; c=$(date +%s%N); echo "$(( (b-a)/1000000 )) ms, empty exec $(( (c-b)/1000000 )) ms"; done
-          docker exec $w python -c 'import resource,subprocess,sys;subprocess.run([sys.executable,"-c","import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8000/\", timeout=3)"]);r=resource.getrusage(resource.RUSAGE_CHILDREN);print("check cpu s",r.ru_utime+r.ru_stime)'
+          docker exec ps5-deal-watcher-browser-1 python -c "import urllib.request as u;print('browser health',u.urlopen('http://127.0.0.1:8770/health',timeout=8).read().decode()[:400])"
+          docker inspect ps5-deal-watcher-browser-1 --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E '^LEBONCOIN_'
+          docker logs --since 72h ps5-deal-watcher-browser-1 2>&1 | sed -E 's#https?://[^ ]+#URL#g; s/[?&][^ ]*//g' | cut -c1-160 | tail -8
+          echo "== ps5 processes"; docker exec ps5-deal-watcher-browser-1 sh -c 'for d in /proc/[0-9]*; do echo "$(cat $d/comm) $(awk "/VmRSS/{print \$2}" $d/status)"; done' 2>/dev/null | sort -k2 -rn | head -12
+          echo "== load"; uptime; cat /proc/pressure/io; free -m | head -2; df -h / | tail -1
+          snap(){ for c in $(docker ps --format '{{.Names}}'); do i=$(docker inspect -f '{{.Id}}' $c); d=/sys/fs/cgroup/system.slice/docker-$i.scope; echo "$c $(awk '/usage_usec/{print $2}' $d/cpu.stat) $(awk '{for(i=2;i<=NF;i++){split($i,a,"=");s[a[1]]+=a[2]}}END{print s["wbytes"]+0,s["wios"]+0}' $d/io.stat) $(awk '/^some/{split($5,a,"=");print a[2]}' $d/io.pressure)"; done; }
+          snap > /tmp/rc_a; h1=$(awk '/^some/{split($5,a,"=");print a[2]}' /proc/pressure/io); sleep 120; h2=$(awk '/^some/{split($5,a,"=");print a[2]}' /proc/pressure/io); snap > /tmp/rc_b; join /tmp/rc_a /tmp/rc_b | awk '{printf "%s cpu=%.1f%% write=%.0fKB/s writes=%.1f/s iowait=%.1f%%\n",$1,($6-$2)/1200000,($7-$3)/122880,($8-$4)/120,($9-$5)/1200000}'; rm -f /tmp/rc_a /tmp/rc_b
+          echo "whole server waiting on disk: $(( (h2-h1)/12000 ))/100 %"
+          docker stats --no-stream --format '{{.Name}}|{{.MemUsage}}'; docker system df
+          docker images job-watcher-rollback --format '{{.Tag}}'
+          docker exec job-watcher-watcher-1 sh -c 'du -sh /app/data/backups; ls /app/data/backups/*.sqlite3; python -c "
+          import sqlite3;c=sqlite3.connect(\"file:/app/data/jobs.sqlite3?mode=ro\",uri=True);print([r[0] for r in c.execute(\"select name from sqlite_master where name in (?,?)\",(\"search_jobs_job\",\"user_job_state_pending\"))])"'
+          docker inspect job-watcher-watcher-1 --format '{{.State.Health.Status}} {{.Config.Healthcheck}} {{.HostConfig.LogConfig.Config}}'
           echo "== end"; exit 0
