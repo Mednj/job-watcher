@@ -7,25 +7,32 @@ permissions:
 jobs:
   look:
     runs-on: [self-hosted, Linux, X64, job-watcher]
-    timeout-minutes: 8
+    timeout-minutes: 10
     steps:
-      - name: What uses memory, CPU and disk (changes nothing, prints no secrets)
+      - name: Where processor time and disk writes go (changes nothing, prints no secrets)
         run: |
           set +e
-          echo "== host"; nproc; uptime; free -m; df -h / /var/lib/docker /opt 2>/dev/null; df -i / | tail -1; cat /proc/sys/vm/swappiness; cat /proc/pressure/memory /proc/pressure/cpu /proc/pressure/io
-          echo "== vmstat"; vmstat 3 5
-          echo "== containers"; docker ps -a --format '{{.Names}}|{{.Image}}|{{.Status}}|{{.Size}}'
-          echo "== stats 1"; docker stats --no-stream --format '{{.Name}}|cpu {{.CPUPerc}}|mem {{.MemUsage}}|io {{.BlockIO}}|pids {{.PIDs}}'
-          sleep 20; echo "== stats 2"; docker stats --no-stream --format '{{.Name}}|cpu {{.CPUPerc}}|mem {{.MemUsage}}'
-          echo "== limits, log settings, restarts"; docker ps -q | xargs docker inspect --format '{{.Name}} mem={{.HostConfig.Memory}} cpus={{.HostConfig.NanoCpus}} shm={{.HostConfig.ShmSize}} log={{.HostConfig.LogConfig.Type}} {{.HostConfig.LogConfig.Config}} restarts={{.RestartCount}} oom={{.State.OOMKilled}}'
-          echo "== docker disk"; docker system df; echo "-- images"; docker images -a --format '{{.Repository}}:{{.Tag}}|{{.ID}}|{{.Size}}|{{.CreatedSince}}'
-          echo "-- dangling: $(docker images -qf dangling=true | wc -l)"
-          echo "-- volumes"; docker system df -v --format '{{range .Volumes}}{{.Name}}|{{.Links}}|{{.Size}}{{"\n"}}{{end}}'
-          echo "-- build cache"; docker buildx du 2>/dev/null | tail -4; docker buildx ls 2>/dev/null
-          cat /etc/docker/daemon.json 2>/dev/null || echo "no daemon.json"
-          echo "== processes by memory (names only)"; ps -eo user:14,rss,pcpu,etimes,comm --sort=-rss | head -25
-          echo "== runners and services"; systemctl list-units --type=service --state=running --no-legend | awk '{print $1}' | tr '\n' ' '; echo; systemctl list-timers --no-legend 2>/dev/null | awk '{print $(NF-1)}' | tr '\n' ' '
-          echo; echo "== folders"; for d in /opt/* /home/* /var/log /var/cache/apt /var/lib/docker /var/lib/snapd /snap /tmp /swap.img /swapfile; do timeout 40 du -sxh "$d" 2>/dev/null | tail -1; done
-          timeout 60 du -xh --max-depth=3 "$(dirname "$(dirname "$RUNNER_TEMP")")" 2>/dev/null | sort -h | tail -15
-          journalctl --disk-usage 2>/dev/null; crontab -l 2>/dev/null | wc -l; date
+          w=job-watcher-watcher-1; b=job-watcher-jobteaser-browser-1
+          echo "== data"; docker exec $w sh -c 'du -sh /app/data /app/data/backups; ls /app/data/backups | wc -l; ls /app/data/backups/*.sqlite3 | wc -l; ls -la /app/data | awk "{print \$5,\$9}"; ls -la /app/data/backups/*.sqlite3 | awk "{print \$5}" | sort -n | tail -2'
+          docker exec $b sh -c 'du -sh /profile; du -h --max-depth=2 /profile 2>/dev/null | sort -h | tail -12'
+          for v in $(docker volume ls -q); do echo "$v"; done; docker system df -v 2>/dev/null | sed -n '/Local Volumes/,/Build cache/p' | head -12
+          echo "== io per container over 60s"; docker stats --no-stream --format '{{.Name}}|{{.BlockIO}}' ; sleep 60; docker stats --no-stream --format '{{.Name}}|{{.BlockIO}}'
+          echo "== cgroup io + cpu over 60s"
+          snap(){ for c in $(docker ps --format '{{.Names}}'); do i=$(docker inspect -f '{{.Id}}' $c); d=/sys/fs/cgroup/system.slice/docker-$i.scope; echo "$c $(awk '/usage_usec/{print $2}' $d/cpu.stat) $(awk '{for(i=2;i<=NF;i++){split($i,a,"=");s[a[1]]+=a[2]}}END{print s["wbytes"]+0,s["wios"]+0,s["rbytes"]+0}' $d/io.stat) $(awk '/^some/{split($5,a,"=");print a[2]}' $d/io.pressure)"; done; }
+          snap > /tmp/rc_a; sleep 60; snap > /tmp/rc_b; join /tmp/rc_a /tmp/rc_b | awk '{printf "%s cpu=%.1f%% write=%.0fKB/s writes=%.1f/s read=%.0fKB/s iowait=%.1f%%\n",$1,($7-$2)/600000,($8-$3)/61440,($9-$4)/60,($10-$5)/61440,($11-$6)/600000}'; rm -f /tmp/rc_a /tmp/rc_b
+          awk '$3 ~ /^(sd.|vd.|nvme.n.|dm-0)$/' /proc/diskstats; sleep 30; awk '$3 ~ /^(sd.|vd.|nvme.n.|dm-0)$/' /proc/diskstats
+          echo "== health check cost"; docker exec $w sh -c 'time python -c "import urllib.request; urllib.request.urlopen(\"http://127.0.0.1:8000/\", timeout=3)"' 2>&1 | tail -4
+          docker exec $b sh -c 'time curl -fs http://127.0.0.1:9223/json/version >/dev/null; curl -s http://127.0.0.1:9223/json/list | grep -c "\"type\": \"page\""' 2>&1 | tail -4
+          echo "== threads of the app"; ps -eLo pcpu,comm,pid --sort=-pcpu | head -14
+          echo "== profile of the app, 40s, non-blocking"
+          docker run --rm --pid=container:$w --cap-add SYS_PTRACE --user 0 python:3.13-slim sh -c 'pip install -q --root-user-action=ignore py-spy 2>/dev/null; p=$(for d in /proc/[0-9]*; do tr "\0" " " < $d/cmdline 2>/dev/null | grep -q "uvicorn app.main" && basename $d; done | sort -n | tail -1); py-spy record --nonblocking -d 40 -r 50 -p $p -f raw -o /tmp/o >/dev/null 2>&1; python - <<PY
+          import collections
+          leaf=collections.Counter();inc=collections.Counter();n=0
+          for l in open("/tmp/o"):
+              s,c=l.rsplit(" ",1);c=int(c);n+=c;f=s.split(";");leaf[f[-1]]+=c
+              for x in set(f): inc[x]+=c
+          print("samples",n);print("-- self");[print(f"{c/n:5.1%} {k}") for k,c in leaf.most_common(28)]
+          print("-- including callees, app code");[print(f"{c/n:5.1%} {k}") for k,c in [q for q in inc.most_common(400) if "app/" in q[0]][:45]]
+          PY'
+          echo "== old runner files"; ls -ld /opt/job-watcher-runner/bin /opt/job-watcher-runner/externals /opt/job-watcher-runner/bin.* /opt/job-watcher-runner/externals.* /opt/job-watcher-runner/_work/_update; du -sh /home/job-runner/.cache/* /home/job-runner/* 2>/dev/null; docker images python --format '{{.Repository}}:{{.Tag}} {{.Size}}'
           echo "== end"; exit 0
