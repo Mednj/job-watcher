@@ -320,6 +320,24 @@ class RegisterInput(BaseModel):
         return self
 
 
+class PasswordForgotten(BaseModel):
+    email: str = Field(min_length=3, max_length=254)
+    language: Literal["en", "fr"] = "en"
+
+    @field_validator("email")
+    @classmethod
+    def clean_email(cls, value):
+        value = value.strip().lower()
+        if not EMAIL_PATTERN.match(value):
+            raise ValueError("Enter a valid email address")
+        return value
+
+
+class PasswordReset(BaseModel):
+    token: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=10, max_length=256)
+
+
 class PasswordChange(BaseModel):
     current_password: str = Field(min_length=1, max_length=256)
     new_password: str = Field(min_length=10, max_length=256)

@@ -193,4 +193,9 @@ jobs:
           # Only this step gets the key; compose passes it to the app container.
           # Empty when the secret is not set: the app then pages without a diagnosis.
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # Password reset emails; empty hides "Forgot password?".
+          SMTP_USERNAME: ${{ secrets.SMTP_USERNAME }}
+          SMTP_PASSWORD: ${{ secrets.SMTP_PASSWORD }}
+          SMTP_HOST: ${{ vars.SMTP_HOST }}
+          MAIL_FROM: ${{ vars.MAIL_FROM }}
         run: bash scripts/deploy.sh

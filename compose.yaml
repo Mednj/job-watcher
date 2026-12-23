@@ -23,6 +23,11 @@ services:
       # Claude incident diagnosis (docs/ONCALL.md). Taken from the deploy step's
       # environment (GitHub secret ANTHROPIC_API_KEY) or the --env-file; empty = off.
       ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # Password reset emails (docs/RUNNING.md), from the same places; empty = off.
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      MAIL_FROM: ${MAIL_FROM:-}
     volumes:
       - ${JOB_WATCHER_DATA_DIR:-./data}:/app/data
   jobteaser-browser:

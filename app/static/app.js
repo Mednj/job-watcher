@@ -1051,6 +1051,9 @@ const activityLabels = {
   register: "Created an account",
   logout: "Signed out",
   password_changed: "Changed password",
+  password_reset_sent: "Was emailed a password reset link",
+  password_reset_failed: "Reset email could not be sent",
+  password_reset: "Reset a forgotten password",
   search_created: "Created a search",
   search_updated: "Edited a search",
   search_deleted: "Deleted a search",
@@ -1203,13 +1206,72 @@ $("auth-form").addEventListener("submit", async (event) => {
     $("auth-error").textContent = error.message;
   }
 });
-$("show-register").addEventListener("click", () => {
-  $("auth-form").classList.add("hidden");
-  $("register-form").classList.remove("hidden");
+function authView(id) {
+  for (const form of $("auth-dialog").querySelectorAll("form"))
+    form.classList.toggle("hidden", form.id !== id);
+}
+$("show-register").addEventListener("click", () => authView("register-form"));
+$("show-login").addEventListener("click", () => authView("auth-form"));
+$("auth-dialog").addEventListener("click", (event) => {
+  const button = event.target.closest("[data-auth-view]");
+  if (button) authView(button.dataset.authView);
 });
-$("show-login").addEventListener("click", () => {
-  $("register-form").classList.add("hidden");
-  $("auth-form").classList.remove("hidden");
+$("show-forgot").addEventListener("click", () => {
+  const typed = $("login-username").value.trim();
+  if (typed.includes("@")) $("forgot-email").value = typed;
+  $("forgot-sent").textContent = $("forgot-error").textContent = "";
+  authView("forgot-form");
+});
+$("forgot-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("forgot-sent").textContent = $("forgot-error").textContent = "";
+  try {
+    await api("auth/forgot-password", {
+      method: "POST",
+      body: JSON.stringify({
+        email: $("forgot-email").value.trim(),
+        language: document.documentElement.lang === "fr" ? "fr" : "en",
+      }),
+    });
+    $("forgot-sent").textContent =
+      "If an account uses this email, a reset link is on its way. Check your spam folder too.";
+  } catch (error) {
+    $("forgot-error").textContent = error.message;
+  }
+});
+// Opened from a reset email: the one-time token is after "#", which browsers never send.
+let resetToken = "";
+function openResetLink() {
+  const match = location.hash.match(/^#reset=([\w-]+)$/);
+  if (!match) return;
+  resetToken = match[1];
+  history.replaceState(null, "", location.pathname + location.search);
+  $("reset-form").reset();
+  $("reset-error").textContent = "";
+  authView("reset-form");
+  if (!$("auth-dialog").open) $("auth-dialog").showModal();
+}
+window.addEventListener("hashchange", openResetLink);
+openResetLink();
+$("reset-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  $("reset-error").textContent = "";
+  try {
+    if ($("reset-password").value !== $("reset-confirm").value)
+      throw new Error("The two passwords don’t match.");
+    await api("auth/reset-password", {
+      method: "POST",
+      body: JSON.stringify({ token: resetToken, new_password: $("reset-password").value }),
+    });
+    resetToken = "";
+    sessionStorage.removeItem("jw-token");
+    state.token = "";
+    $("reset-form").reset();
+    authView("auth-form");
+    toast("Password changed. Sign in with your new password.");
+  } catch (error) {
+    $("reset-error").textContent = error.message;
+  }
 });
 $("register-form").addEventListener("submit", async (event) => {
   event.preventDefault();

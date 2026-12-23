@@ -209,6 +209,13 @@ operation. Do not use reload mode for an always-on deployment.
 The dashboard supports self-registration and account login. Searches, job
 history, application flags, recruiter bans, alert queues, and Telegram settings
 are private to the signed-in account. An administrator can disable accounts.
+Accounts registered with an email can reset a forgotten password from the
+sign-in screen: the emailed link works once, for one hour, and signs out every
+device. This needs `APP_PUBLIC_ORIGIN` and an SMTP account (`SMTP_USERNAME` and
+`SMTP_PASSWORD`; `SMTP_HOST` defaults to Gmail, which requires an app password).
+In production the last two are GitHub Actions secrets, and `SMTP_HOST` and
+`MAIL_FROM` are optional repository variables. Without them the option is hidden.
+Accounts without an email, including the initial `admin`, cannot use it.
 Passwords are salted and hashed; API sessions expire after 30 days. Run behind
 HTTPS and keep the Docker port private unless your reverse proxy protects it.
 

@@ -1135,12 +1135,58 @@
         <div class="dialog-actions">
           <button class="primary" type="submit">Sign in</button>
         </div>
+        <p class="auth-switch hidden" id="forgot-entry">
+          <button class="text-button" type="button" id="show-forgot">Forgot password?</button>
+        </p>
         <p class="auth-switch">
           New here?
           <button class="text-button" type="button" id="show-register">
             Create a free account
           </button>
         </p>
+      </form>
+      <form id="forgot-form" class="hidden">
+        <h2>Forgot your password?</h2>
+        <p class="muted">
+          Enter the email you signed up with and we’ll send you a link to choose a new password.
+        </p>
+        <label
+          >Email<input id="forgot-email" type="email" maxlength="254" autocomplete="email" required
+        /></label>
+        <p id="forgot-sent" class="muted" role="status"></p>
+        <p class="search-error" id="forgot-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button class="secondary" type="button" data-auth-view="auth-form">Back to sign in</button>
+          <button class="primary" type="submit">Send reset link</button>
+        </div>
+      </form>
+      <form id="reset-form" class="hidden">
+        <h2>Choose a new password</h2>
+        <p class="muted">You’ll be signed out on all your devices.</p>
+        <label
+          >New password<input
+            id="reset-password"
+            placeholder="At least 10 characters"
+            type="password"
+            minlength="10"
+            maxlength="256"
+            autocomplete="new-password"
+            required
+        /></label>
+        <label
+          >Confirm password<input
+            id="reset-confirm"
+            type="password"
+            minlength="10"
+            maxlength="256"
+            autocomplete="new-password"
+            required
+        /></label>
+        <p class="search-error" id="reset-error" role="alert"></p>
+        <div class="dialog-actions">
+          <button class="secondary" type="button" data-auth-view="auth-form">Back to sign in</button>
+          <button class="primary" type="submit">Save new password</button>
+        </div>
       </form>
       <form id="register-form" class="hidden">
         <p class="eyebrow">A RADAR THAT’S YOURS</p>

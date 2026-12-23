@@ -1,5 +1,5 @@
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
 
@@ -60,6 +60,16 @@ class Settings:
     diagnosis_daily_cap: int = 20
     # First name used to greet the administrator in Claude's messages (optional).
     oncall_name: str = ""
+    # Password reset emails (app/mailer.py). Off without a username and password.
+    smtp_host: str = "smtp.gmail.com"
+    smtp_port: int = 587
+    smtp_username: str = ""
+    smtp_password: str = field(default="", repr=False)
+    mail_from: str = ""
+
+    @property
+    def mail_configured(self) -> bool:
+        return bool(self.smtp_username and self.smtp_password)
 
     @property
     def telegram_configured(self) -> bool:
@@ -113,4 +123,9 @@ class Settings:
             diagnosis_model=os.getenv("DIAGNOSIS_MODEL", "").strip() or "claude-haiku-5-5",
             diagnosis_daily_cap=max(0, int(os.getenv("DIAGNOSIS_DAILY_CAP", "20"))),
             oncall_name=os.getenv("ONCALL_NAME", "").strip()[:40],
+            smtp_host=os.getenv("SMTP_HOST", "").strip() or "smtp.gmail.com",
+            smtp_port=int(os.getenv("SMTP_PORT", "").strip() or 587),
+            smtp_username=os.getenv("SMTP_USERNAME", "").strip(),
+            smtp_password=os.getenv("SMTP_PASSWORD", "").strip(),
+            mail_from=os.getenv("MAIL_FROM", "").strip(),
         )
