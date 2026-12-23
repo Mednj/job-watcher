@@ -74,9 +74,9 @@ clean_up() {
       | grep -E "^[0-9]{8}T[0-9]{6}Z-$service\$" | sort -r | tail -n "+$((keep + 1))") || true
     for tag in $old; do docker image rm "job-watcher-rollback:$tag" >/dev/null || true; done
   done
-  # Build steps unused for a week. The current ones are used by every deployment, so
-  # they stay: without them the browser image takes over 25 minutes to rebuild.
-  docker builder prune --force --filter until=168h | tail -1 || true
+  # Build steps unused for 60 days. They are shared with the server's other apps, which
+  # are deployed far less often: without them a browser image takes over 20 minutes.
+  docker builder prune --force --filter until=1440h | tail -1 || true
   "${compose[@]}" exec -T watcher python - "${BACKUPS_TO_KEEP:-10}" <<'PY' || true
 import pathlib
 import re
