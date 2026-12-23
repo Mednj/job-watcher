@@ -1,4 +1,4 @@
-name: Backup clean-up and PS5 browser check
+name: PS5 Leboncoin log check (read-only)
 on:
   push:
     branches: [ops/disk-check]
@@ -7,34 +7,19 @@ permissions:
 jobs:
   look:
     runs-on: [self-hosted, Linux, X64, job-watcher]
-    timeout-minutes: 12
+    timeout-minutes: 6
     steps:
-      - name: Remove the old-format backups, then look
+      - name: How the unrecognised page looked (changes nothing)
         run: |
           set +e
-          echo "== start"
-          docker exec -i job-watcher-watcher-1 python - <<'PY'
-          import pathlib,re
-          root=pathlib.Path('/app/data/backups')
-          new=[p for p in root.glob('*.sqlite3') if re.fullmatch(r'\d{8}T\d{6}Z',p.stem)]
-          assert len(new)>=10
-          n=0
-          for p in sorted(root.glob('*.sqlite3')):
-              if re.fullmatch(r'2026(10|11)\d{2}-\d{6}',p.stem): p.unlink(); n+=1
-          print('removed',n,'left',sorted(p.name for p in root.glob('*.sqlite3')))
-          print('others',sorted((p.name,p.stat().st_size) for p in root.iterdir() if p.suffix!='.sqlite3' and not re.match(r'20261222T|20261223T',p.name))[:12], len(list(root.iterdir())))
+          b=ps5-deal-watcher-browser-1; echo "== start"
+          docker logs -t --since 200h $b 2>&1 | grep cards_missing | sed -E 's#https?://[^" ]+#URL#g' | cut -c1-600 | tail -6
+          echo "== whole run around it"; docker logs -t --since 72h $b 2>&1 | grep 5c0e3acd7491 | grep -vE 'pacing_pause' | sed -E 's#https?://[^" ]+#URL#g' | cut -c30-330 | tail -14
+          docker exec -i ps5-deal-watcher-worker-1 python - <<'PY'
+          import sqlite3,time
+          c=sqlite3.connect('file:/data/watcher.sqlite3?mode=ro',uri=True)
+          print('arctic before:',c.execute("SELECT COUNT(*),SUM(status='experimental') FROM runs WHERE source='leboncoin' AND message LIKE '%ARCTIC%'").fetchone())
+          for r in c.execute("SELECT id,started_at,status,substr(message,1,520) FROM runs WHERE source='leboncoin' AND message LIKE '%ARCTIC%' ORDER BY id DESC LIMIT 6"): print(r[0],time.strftime('%d %H:%M',time.gmtime(r[1])),r[2],r[3])
+          r=c.execute("SELECT enabled,status,failures,next_at,last_success FROM sources WHERE id='leboncoin'").fetchone();print(r[0],r[1],r[2],time.strftime('next %d %H:%M',time.gmtime(r[3])),time.strftime('ok %d %H:%M',time.gmtime(r[4])))
           PY
-          b=ps5-deal-watcher-browser-1
-          echo "== browser memory"; i=$(docker inspect -f '{{.Id}}' $b); grep -E '^(anon|file|shmem|slab|inactive_file|active_file) ' /sys/fs/cgroup/system.slice/docker-$i.scope/memory.stat
-          docker exec $b sh -c 'df -h /tmp /browser-data | tail -2; ls -la /tmp | awk "{print \$5,\$9}" | head -20; du -sh /browser-data/* 2>/dev/null | tail -5; ls -la /browser-data/app-profile/Singleton* 2>/dev/null | awk "{print \$6,\$7,\$8,\$9}"'
-          echo "== check events (72h), launch related"
-          docker logs --since 72h -t $b 2>&1 | grep -E 'check_started|check_failed|launch|profiles_closed|browser_' | sed -E 's#https?://[^" ]+#URL#g' | cut -c1-420 | tail -24
-          echo "== what a launch costs now"
-          docker exec $b sh -c 'c=$(command -v chromium || command -v google-chrome || ls /ms-playwright/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1); echo "$c"; for k in 1 2; do a=$(date +%s%N); timeout 90 "$c" --headless=new --no-sandbox --disable-dev-shm-usage --user-data-dir=/tmp/rc-test --dump-dom about:blank >/dev/null 2>&1; echo "exit $? $(( ($(date +%s%N)-a)/1000000 )) ms"; done; rm -rf /tmp/rc-test'
-          echo "== load after settling"
-          snap(){ for c in $(docker ps --format '{{.Names}}'); do i=$(docker inspect -f '{{.Id}}' $c); d=/sys/fs/cgroup/system.slice/docker-$i.scope; echo "$c $(awk '/usage_usec/{print $2}' $d/cpu.stat) $(awk '{for(i=2;i<=NF;i++){split($i,a,"=");s[a[1]]+=a[2]}}END{print s["wbytes"]+0,s["wios"]+0}' $d/io.stat) $(awk '/^some/{split($5,a,"=");print a[2]}' $d/io.pressure)"; done; }
-          io(){ awk '/^some/{split($5,a,"=");print a[2]}' /proc/pressure/io; }
-          sleep 60; snap > /tmp/rc_a; h1=$(io); sleep 180; h2=$(io); snap > /tmp/rc_b; join /tmp/rc_a /tmp/rc_b | awk '{printf "%s cpu=%.1f%% write=%.0fKB/s writes=%.1f/s iowait=%.1f%%\n",$1,($6-$2)/1800000,($7-$3)/184320,($8-$4)/180,($9-$5)/1800000}'; rm -f /tmp/rc_a /tmp/rc_b
-          echo "waiting on disk $(( (h2-h1)/1800000 ))%"; uptime; df -h / | tail -1; free -m | sed -n 2p
-          pidof jbd2 >/dev/null; for p in /proc/[0-9]*; do [ -r $p/io ] && echo "$(awk '/^write_bytes/{print $2}' $p/io) $(cat $p/comm)"; done 2>/dev/null | sort -rn | head -5
           echo "== end"; exit 0
