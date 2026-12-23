@@ -119,6 +119,36 @@ async def test_failing_source_pages_hourly_and_recovers(store, clock):
     await oncall.close()
 
 
+async def test_restart_does_not_resolve_a_source_that_is_still_down(store, clock):
+    search(store, "hellowork")
+    _, before, _, _ = oncall_for(store, clock)
+    store.checks.record("hellowork", "ok", now=T0)
+    store.checks.record("hellowork", "blocked", status_code=403, error="HTTP 403", now=T0 + 60)
+    clock[0] = T0 + 600
+    await before.tick()
+    await settle(before)
+    await before.close()
+
+    # A deployment restarts the app while HelloWork still refuses every request.
+    clock[0] = T0 + 1200
+    _, after, phone, diagnoses = oncall_for(store, clock)
+    for _ in range(12):
+        clock[0] += 60
+        store.checks.record(
+            "hellowork", "blocked", status_code=403, error="HTTP 403", now=clock[0]
+        )
+        await after.tick()
+    assert phone.messages == [] and diagnoses == []  # No all-clear and no second page.
+    assert after.incidents()["source:hellowork"]["since"] == T0
+    assert "page_resolved" not in [event["kind"] for event in store.monitor_events()]
+
+    store.checks.record("hellowork", "ok", now=clock[0])
+    await after.tick()
+    assert after.incidents() == {}
+    assert phone.messages[-1]["title"].startswith("Back to normal")
+    await after.close()
+
+
 async def test_flapping_source_rings_at_most_once_an_hour(store, clock):
     search(store, "hellowork")
     monitor, oncall, phone, diagnoses = oncall_for(store, clock)

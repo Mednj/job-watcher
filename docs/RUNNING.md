@@ -116,6 +116,7 @@ global 15-second minimum gap across searches. Many searches can delay a check.
 Temporary source failures back off exponentially, capped at ten minutes so a
 short outage cannot hide new offers for an hour. HTTP 403/429/999 and upstream
 rate limits apply a platform-wide cooldown; **Check now** respects that cooldown.
+A refusal (403/999) also slows the source's pace like a 429, then restores it step by step.
 Challenge pages and unexpected HTML are reported as errors, never zero results.
 LinkedIn also retains adaptive pacing across restarts. An HTTP 429 doubles its
 shared request gap from the configured minimum (normally 15 seconds), up to
