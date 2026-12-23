@@ -19,36 +19,11 @@ machine outside GitHub is the home server that also runs production.
 
 ## The pipeline at a glance
 
-![Fast path: tested once, live about 4 minutes after a merge into dev](images/ci-cd-fast-path.png)
+[![Fast path: tested once, live about 4 minutes after a merge into dev](images/ci-cd-fast-path.webp)](images/ci-cd-fast-path.png)
 
-The same flow as a diagram GitHub draws from text (edit it in this file):
+<sub>The diagrams on this page are made in Lucidchart and animated afterwards. Click one for the still picture.</sub>
 
-```mermaid
-flowchart TD
-    dev_pr["👩‍💻 Feature branch<br/>pull request into dev"]:::gh
-    merge(["Merge the pull request<br/>(the only manual step)"])
-    subgraph DEV["Push to dev · both run at the same time"]
-        direction LR
-        tests["☁️ GitHub runner · ~1.5 min<br/>Ruff lint · 1,170+ tests in parallel<br/>(incl. Chromium UI tests)<br/>build both Docker images"]:::gh
-        smoke["🏠 Home server · ~1.5 min<br/>build the real app image<br/>boot it: no network, no ports,<br/>in-memory database · check / answers<br/>then delete it"]:::srv
-    end
-    promote["☁️ Promote · seconds<br/>fast-forward test, pre-prod and main<br/>to the same commit (one atomic push)<br/>then start the deploy run on main"]:::gh
-    deploy["🏠 Deploy · ~1 min<br/>back up SQLite + verify integrity<br/>tag rollback images<br/>docker compose up --build<br/>wait until both containers are healthy"]:::srv
-    prod[("🌐 Production<br/>job-watcher.yndevs.com")]:::prod
-    stop["⛔ Nothing moves<br/>the run turns red"]:::bad
-
-    dev_pr -->|"PR checks green ~1.5 min"| merge --> tests & smoke
-    tests -->|pass| promote
-    smoke -->|pass| promote
-    tests -.->|fail| stop
-    smoke -.->|fail| stop
-    promote --> deploy --> prod
-
-    classDef gh fill:#e8f1fd,stroke:#2088FF,color:#0b2540
-    classDef srv fill:#fdeee8,stroke:#E95420,color:#3d1405
-    classDef prod fill:#e6f6ea,stroke:#16a34a,color:#0b3018
-    classDef bad fill:#fdecec,stroke:#dc2626,color:#4a0b0b
-```
+If either check on `dev` fails, nothing moves and the run turns red.
 
 ☁️ = GitHub-hosted runner (`ubuntu-24.04`, 4 CPUs) · 🏠 = self-hosted runner on the home server
 (labels `self-hosted, Linux, X64, job-watcher`), the same machine as production.
@@ -66,70 +41,11 @@ A run on a commit that already passed **Tests and Docker builds** skips the suit
 
 ## One release, minute by minute
 
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Dev as Developer
-    participant GH as GitHub
-    participant Cloud as ☁️ GitHub runner
-    participant Home as 🏠 Home server runner
-    participant Prod as 🌐 Production
-
-    Dev->>GH: Open pull request into dev
-    GH->>Cloud: Lint, tests, image builds (merge result)
-    Cloud-->>GH: ✅ green (~1.5 min)
-    Dev->>GH: Merge
-    par Same time
-        GH->>Cloud: Tests on the merged commit
-    and
-        GH->>Home: scripts/verify-preprod.sh (build + isolated boot)
-    end
-    Cloud-->>GH: ✅
-    Home-->>GH: ✅
-    GH->>GH: Fast-forward test, pre-prod, main (atomic)
-    GH->>Home: Dispatch deploy run on main
-    Home->>Home: Back up DB, tag rollback images
-    Home->>Prod: docker compose up --build --force-recreate
-    Prod-->>Home: watcher + JobTeaser browser healthy
-    Home-->>GH: ✅ deployed (~4 min after the merge)
-```
+[![One release in 14 steps, from the pull request to the healthy containers, about 4 minutes after the merge](images/ci-cd-release-steps.webp)](images/ci-cd-release-steps.png)
 
 ## Where it runs
 
-```mermaid
-flowchart LR
-    subgraph GitHub["GitHub (cloud)"]
-        repo[("Mednj/job-watcher<br/>branches dev · test · pre-prod · main")]
-        actions{{"GitHub Actions<br/>.github/workflows/test.yml"}}
-        hosted["Hosted runner<br/>ubuntu-24.04"]
-        cache[("Actions cache<br/>pip · Playwright browser<br/>Docker layers")]
-    end
-    subgraph Home["Home server (Ubuntu VM)"]
-        runner["Self-hosted runner<br/>job-watcher-server"]
-        docker["Docker Engine<br/>+ BuildKit"]
-        subgraph Compose["Docker Compose project job-watcher"]
-            watcher["watcher<br/>FastAPI app + scanner"]
-            browser["jobteaser-browser<br/>Chromium"]
-            data[("SQLite data<br/>+ backups")]
-        end
-        tmp["Throwaway pre-prod container<br/>no network · deleted after"]
-    end
-    cf["Cloudflare<br/>TLS + public hostname"]
-    users["Users"]
-
-    repo --> actions --> hosted
-    hosted <--> cache
-    actions --> runner --> docker
-    docker --> tmp
-    docker --> Compose
-    watcher --- data
-    users --> cf --> watcher
-
-    classDef ghc fill:#e8f1fd,stroke:#2088FF
-    classDef srvc fill:#fdeee8,stroke:#E95420
-    class repo,actions,hosted,cache ghc
-    class runner,docker,watcher,browser,data,tmp srvc
-```
+[![GitHub Actions uses a hosted runner in the cloud and a self-hosted runner on the home server, which deploys Job Watcher with Docker Compose and releases the n8n workflow](images/ci-cd-where-it-runs.webp)](images/ci-cd-where-it-runs.png)
 
 The runner on the server only connects **out** to GitHub to pick up jobs; GitHub never logs in to the
 server. Secrets for production stay in `/etc/job-watcher.env` on the server and are never printed.
@@ -187,7 +103,7 @@ the automation key.
 Before the fast path, every branch repeated the same tests and two of those runs happened on the
 home server, about ten times slower than on GitHub:
 
-![Before: one change was tested 8 times and took 50 to 65 minutes to go live](images/ci-cd-before.png)
+[![Before: one change was tested 8 times and took 50 to 65 minutes to go live](images/ci-cd-before.webp)](images/ci-cd-before.png)
 
 | | Before (Dec 2026) | Fast path |
 |---|---|---|
