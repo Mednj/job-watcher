@@ -1,4 +1,4 @@
-name: Resource check (read-only)
+name: Backup clean-up and PS5 browser check
 on:
   push:
     branches: [ops/disk-check]
@@ -7,39 +7,34 @@ permissions:
 jobs:
   look:
     runs-on: [self-hosted, Linux, X64, job-watcher]
-    timeout-minutes: 10
+    timeout-minutes: 12
     steps:
-      - name: PS5 source health, then load (changes nothing, prints no secrets)
+      - name: Remove the old-format backups, then look
         run: |
           set +e
-          docker exec -i ps5-deal-watcher-worker-1 python - <<'PY'
-          import sqlite3,time,collections
-          c=sqlite3.connect('file:/data/watcher.sqlite3?mode=ro',uri=True);n=time.time()
-          ago=lambda t:'never' if not t else f'{(n-t)/3600:.1f} h ago' if t<=n else f'in {(t-n)/3600:.1f} h'
-          print('== ps5 sources')
-          for r in c.execute('SELECT id,enabled,status,message,last_success,next_at,failures FROM sources'): print(r[0],'on' if r[1] else 'off',r[2],'| last success',ago(r[4]),'| next',ago(r[5]),'| failures',r[6],'|',r[3][:220])
-          print('== runs per source and day')
-          for r in c.execute("SELECT source,date(started_at,'unixepoch') d,status,COUNT(*),SUM(count) FROM runs WHERE started_at>? GROUP BY 1,2,3 ORDER BY 1,2",(n-12*86400,)): print(*r)
-          print('== last failures')
-          for r in c.execute("SELECT source,started_at,ended_at,status,count,message FROM runs WHERE status NOT IN ('ok','success') ORDER BY id DESC LIMIT 12"): print(r[0],ago(r[1]),f'{(r[2] or r[1])-r[1]:.0f}s',r[3],r[4],r[5][:200])
-          print('== last leboncoin runs')
-          for r in c.execute("SELECT started_at,ended_at,status,count,message FROM runs WHERE source='leboncoin' ORDER BY id DESC LIMIT 12"): print(ago(r[0]),f'{(r[1] or r[0])-r[0]:.0f}s',r[2],r[3],r[4][:160])
-          print('== watches',c.execute('SELECT COUNT(*),MIN(next_at),MAX(next_at) FROM watches').fetchone()[0], [ago(x[0]) for x in c.execute('SELECT next_at FROM watches ORDER BY next_at')][:12])
-          print('== alerts by state',c.execute('SELECT state,COUNT(*) FROM events GROUP BY 1').fetchall(),'last sent',ago(c.execute("SELECT MAX(at) FROM attempts WHERE success=1").fetchone()[0]))
-          print('== listings per source',[(r[0],r[1],ago(r[2]),ago(r[3])) for r in c.execute('SELECT source,COUNT(*),MAX(first_at),MAX(last_at) FROM listings GROUP BY 1')])
-          print('== incidents',[(r[0],r[1],ago(r[2])) for r in c.execute('SELECT key,title,since FROM monitor_incidents WHERE active=1')])
+          echo "== start"
+          docker exec -i job-watcher-watcher-1 python - <<'PY'
+          import pathlib,re
+          root=pathlib.Path('/app/data/backups')
+          new=[p for p in root.glob('*.sqlite3') if re.fullmatch(r'\d{8}T\d{6}Z',p.stem)]
+          assert len(new)>=10
+          n=0
+          for p in sorted(root.glob('*.sqlite3')):
+              if re.fullmatch(r'2026(10|11)\d{2}-\d{6}',p.stem): p.unlink(); n+=1
+          print('removed',n,'left',sorted(p.name for p in root.glob('*.sqlite3')))
+          print('others',sorted((p.name,p.stat().st_size) for p in root.iterdir() if p.suffix!='.sqlite3' and not re.match(r'20261222T|20261223T',p.name))[:12], len(list(root.iterdir())))
           PY
-          docker exec ps5-deal-watcher-browser-1 python -c "import urllib.request as u;print('browser health',u.urlopen('http://127.0.0.1:8770/health',timeout=8).read().decode()[:400])"
-          docker inspect ps5-deal-watcher-browser-1 --format '{{range .Config.Env}}{{println .}}{{end}}' | grep -E '^LEBONCOIN_'
-          docker logs --since 72h ps5-deal-watcher-browser-1 2>&1 | sed -E 's#https?://[^ ]+#URL#g; s/[?&][^ ]*//g' | cut -c1-160 | tail -8
-          echo "== ps5 processes"; docker exec ps5-deal-watcher-browser-1 sh -c 'for d in /proc/[0-9]*; do echo "$(cat $d/comm) $(awk "/VmRSS/{print \$2}" $d/status)"; done' 2>/dev/null | sort -k2 -rn | head -12
-          echo "== load"; uptime; cat /proc/pressure/io; free -m | head -2; df -h / | tail -1
+          b=ps5-deal-watcher-browser-1
+          echo "== browser memory"; i=$(docker inspect -f '{{.Id}}' $b); grep -E '^(anon|file|shmem|slab|inactive_file|active_file) ' /sys/fs/cgroup/system.slice/docker-$i.scope/memory.stat
+          docker exec $b sh -c 'df -h /tmp /browser-data | tail -2; ls -la /tmp | awk "{print \$5,\$9}" | head -20; du -sh /browser-data/* 2>/dev/null | tail -5; ls -la /browser-data/app-profile/Singleton* 2>/dev/null | awk "{print \$6,\$7,\$8,\$9}"'
+          echo "== check events (72h), launch related"
+          docker logs --since 72h -t $b 2>&1 | grep -E 'check_started|check_failed|launch|profiles_closed|browser_' | sed -E 's#https?://[^" ]+#URL#g' | cut -c1-420 | tail -24
+          echo "== what a launch costs now"
+          docker exec $b sh -c 'c=$(command -v chromium || command -v google-chrome || ls /ms-playwright/chromium-*/chrome-linux*/chrome 2>/dev/null | head -1); echo "$c"; for k in 1 2; do a=$(date +%s%N); timeout 90 "$c" --headless=new --no-sandbox --disable-dev-shm-usage --user-data-dir=/tmp/rc-test --dump-dom about:blank >/dev/null 2>&1; echo "exit $? $(( ($(date +%s%N)-a)/1000000 )) ms"; done; rm -rf /tmp/rc-test'
+          echo "== load after settling"
           snap(){ for c in $(docker ps --format '{{.Names}}'); do i=$(docker inspect -f '{{.Id}}' $c); d=/sys/fs/cgroup/system.slice/docker-$i.scope; echo "$c $(awk '/usage_usec/{print $2}' $d/cpu.stat) $(awk '{for(i=2;i<=NF;i++){split($i,a,"=");s[a[1]]+=a[2]}}END{print s["wbytes"]+0,s["wios"]+0}' $d/io.stat) $(awk '/^some/{split($5,a,"=");print a[2]}' $d/io.pressure)"; done; }
-          snap > /tmp/rc_a; h1=$(awk '/^some/{split($5,a,"=");print a[2]}' /proc/pressure/io); sleep 120; h2=$(awk '/^some/{split($5,a,"=");print a[2]}' /proc/pressure/io); snap > /tmp/rc_b; join /tmp/rc_a /tmp/rc_b | awk '{printf "%s cpu=%.1f%% write=%.0fKB/s writes=%.1f/s iowait=%.1f%%\n",$1,($6-$2)/1200000,($7-$3)/122880,($8-$4)/120,($9-$5)/1200000}'; rm -f /tmp/rc_a /tmp/rc_b
-          echo "whole server waiting on disk: $(( (h2-h1)/12000 ))/100 %"
-          docker stats --no-stream --format '{{.Name}}|{{.MemUsage}}'; docker system df
-          docker images job-watcher-rollback --format '{{.Tag}}'
-          docker exec job-watcher-watcher-1 sh -c 'du -sh /app/data/backups; ls /app/data/backups/*.sqlite3; python -c "
-          import sqlite3;c=sqlite3.connect(\"file:/app/data/jobs.sqlite3?mode=ro\",uri=True);print([r[0] for r in c.execute(\"select name from sqlite_master where name in (?,?)\",(\"search_jobs_job\",\"user_job_state_pending\"))])"'
-          docker inspect job-watcher-watcher-1 --format '{{.State.Health.Status}} {{.Config.Healthcheck}} {{.HostConfig.LogConfig.Config}}'
+          io(){ awk '/^some/{split($5,a,"=");print a[2]}' /proc/pressure/io; }
+          sleep 60; snap > /tmp/rc_a; h1=$(io); sleep 180; h2=$(io); snap > /tmp/rc_b; join /tmp/rc_a /tmp/rc_b | awk '{printf "%s cpu=%.1f%% write=%.0fKB/s writes=%.1f/s iowait=%.1f%%\n",$1,($6-$2)/1800000,($7-$3)/184320,($8-$4)/180,($9-$5)/1800000}'; rm -f /tmp/rc_a /tmp/rc_b
+          echo "waiting on disk $(( (h2-h1)/1800000 ))%"; uptime; df -h / | tail -1; free -m | sed -n 2p
+          pidof jbd2 >/dev/null; for p in /proc/[0-9]*; do [ -r $p/io ] && echo "$(awk '/^write_bytes/{print $2}' $p/io) $(cat $p/comm)"; done 2>/dev/null | sort -rn | head -5
           echo "== end"; exit 0
