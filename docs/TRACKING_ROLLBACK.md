@@ -16,10 +16,6 @@ Keep the tracker tables even when temporarily running the older app.
 - Source SHA-256: `679629984e88b74d1bc1e59be2d1b7d0c32644266d811c820e0c70bfdd011611`.
 - Pinned image tags: `job-watcher-rollback:watcher-pre-tracking-20261103`
   and `job-watcher-rollback:browser-pre-tracking-20261103`.
-- A second backup preflight passed on production without replacing containers:
-  stamp `20261103T194241Z`, database SHA-256
-  `36d7c23b423bcbe4c0abb2f549bb0b6ba7e09f3c9b66c0da9f235342c951ce62`.
-  Its `.compose.yaml` override is ready for image rollback.
 - An offline rehearsal confirmed code at `57be819` can read and scan a migrated
   synthetic database, and tracker notes/status survive returning to the new code.
 
@@ -52,7 +48,8 @@ environment configuration is printed or copied.
    ```
 
    Recreate both services because they share a network namespace. Keep the current
-   database and browser-profile volume. Do not run `down -v` or prune rollback images.
+   database and browser-profile volume. Do not run `down -v` or prune rollback
+   images by hand (each deployment already drops the old ones it made itself).
 4. Verify both services are healthy, the public dashboard responds, authenticated
    searches and job counts are intact, and source workers resume. New source offers
    during verification are normal; do not expect frozen counts.

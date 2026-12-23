@@ -36,6 +36,13 @@ rollback override. See [tracking backup and rollback](TRACKING_ROLLBACK.md) for
 the verified pre-tracking baseline and recovery steps. The tracker migration is
 additive, so an image rollback normally keeps the current database.
 
+After a healthy deployment the script keeps the five newest timestamped rollback
+images per service (`ROLLBACK_IMAGES_TO_KEEP`) and the ten newest timestamped database
+backups (`BACKUPS_TO_KEEP`), and drops the older ones, along with Docker build steps
+unused for a week. It never touches hand-made tags or backups, such as the pre-tracking
+baseline, or volumes. An older version is rebuilt from
+its Git commit.
+
 The dashboard HTML requests revalidation (`Cache-Control: no-cache`) and links
 scripts/styles with content-hash query parameters calculated at app startup.
 Keep those parameters in external proxy cache keys. This prevents a successful

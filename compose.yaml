@@ -1,5 +1,11 @@
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
 services:
   watcher:
+    logging: *logging
     build: .
     restart: unless-stopped
     init: true
@@ -20,6 +26,7 @@ services:
     volumes:
       - ${JOB_WATCHER_DATA_DIR:-./data}:/app/data
   jobteaser-browser:
+    logging: *logging
     build:
       context: .
       dockerfile: docker/Dockerfile.browser
@@ -35,8 +42,9 @@ services:
       - jobteaser-profile:/profile
     healthcheck:
       test: ["CMD", "curl", "--fail", "--silent", "http://127.0.0.1:9223/json/version"]
-      interval: 5s
+      interval: 30s
       timeout: 5s
-      start_period: 30s
+      start_period: 60s
+      start_interval: 5s
 volumes:
   jobteaser-profile:

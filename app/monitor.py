@@ -515,12 +515,16 @@ class Monitor:
         while True:
             try:
                 now = time.time()
+                # Cheap checks first: loading every search is the costly part.
                 candidates = [
                     s
                     for s in self.store.searches_for_source(source)
                     if s["source"] == source and s["enabled"] and s["next_check"] <= now
-                ]
-                if candidates and self.source_status(source)["next_request"] <= now:
+                ] if (
+                    self.store.source_due(source, now)
+                    and self.source_status(source)["next_request"] <= now
+                ) else []
+                if candidates:
                     chosen = min(candidates, key=lambda s: (s["next_check"], s["id"]))
                     group = self.linkedin_group(chosen) if source == "linkedin" else []
                     if group:
