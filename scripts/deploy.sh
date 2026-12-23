@@ -63,9 +63,10 @@ metadata = {'database': path.name, 'sha256': digest, 'integrity': 'ok', 'image_t
 print(f'Verified backup: {path.name}; SHA-256 {digest}; rollback image tag {stamp}')
 PY
 fi
-# After a healthy deployment, keep the newest rollback images and drop the older ones.
-# Only this script's own timestamped tags are touched: never a hand-made tag, a running
-# image, a volume or a database backup. A failure here must not fail the deployment.
+# After a healthy deployment, keep the newest rollback images and database backups and
+# drop the older ones. Only this script's own timestamped tags and files are touched:
+# never a hand-made one, a running image or a volume. A failure here must not fail the
+# deployment.
 clean_up() {
   local keep="${ROLLBACK_IMAGES_TO_KEEP:-5}" service old
   for service in watcher jobteaser-browser; do
@@ -76,6 +77,23 @@ clean_up() {
   # Build steps unused for a week. The current ones are used by every deployment, so
   # they stay: without them the browser image takes over 25 minutes to rebuild.
   docker builder prune --force --filter until=168h | tail -1 || true
+  "${compose[@]}" exec -T watcher python - "${BACKUPS_TO_KEEP:-10}" <<'PY' || true
+import pathlib
+import re
+import sys
+
+root = pathlib.Path('/app/data/backups')
+keep = max(1, int(sys.argv[1]))
+stamps = sorted(
+    p.stem for p in root.glob('*.sqlite3') if re.fullmatch(r'\d{8}T\d{6}Z', p.stem)
+)
+removed = 0
+for stamp in stamps[:-keep]:
+    for suffix in ('.sqlite3', '.json', '.compose.yaml'):
+        (root / (stamp + suffix)).unlink(missing_ok=True)
+    removed += 1
+print(f'Database backups: removed {removed}, kept {len(stamps) - removed}')
+PY
 }
 "${compose[@]}" up -d --build --force-recreate
 for attempt in $(seq 1 150); do

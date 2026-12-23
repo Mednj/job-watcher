@@ -84,7 +84,7 @@ the automation key.
 - Nothing reaches `main` unless both the hosted tests and the server boot check passed for that exact commit.
 - Branches only move forward. If one is not an ancestor of the new commit, nothing moves and the run fails; nothing is force-pushed.
 - Every deploy backs up the database, checks its integrity, and tags the running images for rollback
-  ([DEPLOYMENT.md](DEPLOYMENT.md)). The five newest rollback images are kept.
+  ([DEPLOYMENT.md](DEPLOYMENT.md)). The five newest rollback images and ten newest backups are kept.
 - The pre-production container has no network, no published ports, no production data and no credentials.
 - `DEPLOYMENT_ENABLED` and the `production` environment still gate deployment.
 
