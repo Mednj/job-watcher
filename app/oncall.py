@@ -199,6 +199,7 @@ class OnCall:
             }
 
         health = self.store.open_incidents()
+        incidents = self.incidents()
         for source in BIG_THREE:
             if source not in watched:
                 continue
@@ -206,7 +207,13 @@ class OnCall:
             last_ok = db.execute(
                 "SELECT MAX(at) FROM source_checks WHERE source=? AND outcome='ok'", (source,)
             ).fetchone()[0] or 0
-            since = max(last_ok, self.started_at)
+            # A restart gives a source a fresh start, but it does not repair one that was
+            # already down: only a successful check ends an open incident.
+            known = incidents.get(f"source:{source}")
+            if known and last_ok <= known["since"]:
+                since = known["since"]
+            else:
+                since = max(last_ok, self.started_at)
             if now - since < limit:
                 continue
             failed = db.execute(
@@ -214,15 +221,17 @@ class OnCall:
                 "ORDER BY at DESC LIMIT 1",
                 (source, since),
             ).fetchone()
-            if failed is None and source not in health:
+            if failed is None and source not in health and not known:
                 continue  # Not tried: idle by schedule, not down.
             if failed is not None:
                 error = (
                     (f"HTTP {failed[2]} " if failed[2] else "")
                     + f"{failed[1]}: {failed[3] or 'no detail'}"
                 )[:300]
-            else:
+            elif source in health:
                 error = f"checks {health[source]['kind']} without an error"
+            else:
+                error = known["error"]
             found[f"source:{source}"] = {
                 "source": source,
                 "title": f"{source_name(source)}: no successful scan",

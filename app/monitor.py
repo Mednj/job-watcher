@@ -428,8 +428,9 @@ class Monitor:
     def restrict_source(self, source, exc, delay):
         ready = max(self.store.source_ready_at(source), time.time() + delay)
         self.store.set_source_ready(source, ready)
-        if exc.status_code == 429:
-            # Every source, not only LinkedIn, slows down after "too many requests".
+        if exc.status_code in (403, 429, 999):
+            # Every source, not only LinkedIn, slows down after "too many requests" or a
+            # refusal: going straight back to the normal pace invites the next block.
             minimum = self.min_gap(source)
             pacing = self.store.source_pacing(source, minimum)
             gap = restricted(pacing["gap_seconds"], minimum)

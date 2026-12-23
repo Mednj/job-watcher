@@ -243,3 +243,25 @@ async def test_career_sites_slow_down_after_429_and_recover(store, clock):
     assert store.db.execute(
         "SELECT COUNT(*) FROM source_pacing WHERE source='amazon'"
     ).fetchone()[0] == 0
+
+
+async def test_refusal_slows_a_source_down_like_a_rate_limit(store, clock):
+    search = add_search(store, "hellowork")
+
+    async def refused(client, config):
+        raise SourceError("Refused", 300, status_code=403)
+
+    monitor = Monitor(store, Settings(), fetcher=refused)
+    await monitor.scan(search)
+    status = monitor.source_status("hellowork")
+    assert status["gap_seconds"] == 30 and status["pacing_status"] == "cooling_down"
+
+    async def success(client, config):
+        return []
+
+    monitor.fetcher = success
+    clock[0] = status["next_request"]
+    for _ in range(8):
+        await monitor.scan(search)
+        clock[0] += 60
+    assert monitor.source_status("hellowork")["gap_seconds"] == 22.5  # Speeds up again.
