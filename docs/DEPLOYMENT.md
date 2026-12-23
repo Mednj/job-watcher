@@ -39,7 +39,7 @@ additive, so an image rollback normally keeps the current database.
 After a healthy deployment the script keeps the five newest timestamped rollback
 images per service (`ROLLBACK_IMAGES_TO_KEEP`) and the ten newest timestamped database
 backups (`BACKUPS_TO_KEEP`), and drops the older ones, along with Docker build steps
-unused for a week. It never touches hand-made tags or backups, such as the pre-tracking
+unused for 60 days (other apps on the server share them). It never touches hand-made tags or backups, such as the pre-tracking
 baseline, or volumes. An older version is rebuilt from
 its Git commit.
 
