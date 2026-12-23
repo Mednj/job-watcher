@@ -73,9 +73,9 @@ job before another candidate or captures every listing on a site.
 
 ## End-to-end architecture
 
-![Job Watcher end to end: job boards, scanner, matching, alerts, check history, health monitor, on-call pager, Claude diagnosis agent, n8n workflow for application replies, MCP and the release path](docs/images/end-to-end-architecture.png)
+[![Job Watcher end to end: job boards, scanner, matching, alerts, check history, health monitor, on-call pager, Claude diagnosis agent, n8n workflow for application replies, MCP and the release path](docs/images/end-to-end-architecture.webp)](docs/images/end-to-end-architecture.png)
 
-<sub>Made in Lucidchart.</sub>
+<sub>Made in Lucidchart, animated afterwards. Click for the still picture.</sub>
 
 The goal is to be first to apply, never miss an offer, and never fail silently. One
 pass through the system, left to right:
@@ -118,9 +118,9 @@ pass through the system, left to right:
 
 ## Deployment
 
-![Architecture: devices, Anthropic cloud, Cloudflare and the home server](docs/images/architecture.png)
+[![Architecture: devices, Anthropic cloud, Cloudflare and the home server](docs/images/architecture.webp)](docs/images/architecture.png)
 
-<sub>Made in Lucidchart.</sub>
+<sub>Made in Lucidchart, animated afterwards. Click for the still picture.</sub>
 
 Job Watcher runs on a **home server** (Ubuntu VM) with Docker Compose: the FastAPI
 app (dashboard, REST API, scanner, remote MCP endpoint) and a dedicated Chromium
@@ -138,7 +138,7 @@ public cloud.
   request into `dev`, promotion is automatic once the tests and the server boot check pass;
   `main` deploys (backup, rollback images, `docker compose up`, health check).
 
-[![CI/CD fast path](docs/images/ci-cd-fast-path.png)](docs/CI_CD.md)
+[![CI/CD fast path](docs/images/ci-cd-fast-path.webp)](docs/CI_CD.md)
 - **Alerts:** each user's own Telegram bot; service health goes to the admin
   Monitoring page.
 
@@ -153,7 +153,7 @@ and OAuth layer live in
 which also runs locally over stdio. In Claude: **Customize > Connectors > Add custom
 connector**, URL `https://job-watcher.yndevs.com/mcp` (or your own host), then sign in.
 
-![OAuth sign-in and tool call](docs/images/mcp-oauth-flow.png)
+[![OAuth sign-in and tool call](docs/images/mcp-oauth-flow.webp)](docs/images/mcp-oauth-flow.png)
 
 The endpoint is enabled when `MCP_PUBLIC_URL` or `APP_PUBLIC_ORIGIN` holds the public
 HTTPS origin; `MCP_REMOTE=off` disables it.
@@ -164,9 +164,9 @@ Statuses no longer have to be updated by hand. The workflow in
 [n8n-gmail-job-watcher](https://github.com/Mednj/n8n-gmail-job-watcher) runs in n8n on the same home
 server:
 
-![An email reply is filtered, read by Claude Haiku and matched with the tracked applications; a clear rejection updates the status, anything else asks on Telegram](docs/images/n8n-application-replies.png)
+[![An email reply is filtered, read by Claude Haiku and matched with the tracked applications; a clear rejection updates the status, anything else asks on Telegram](docs/images/n8n-application-replies.webp)](docs/images/n8n-application-replies.png)
 
-<sub>Made in Lucidchart.</sub>
+<sub>Made in Lucidchart, animated afterwards. Click for the still picture.</sub>
 
 It signs in with the **automation key** from **My applications > Automation**: one per account,
 revocable, limited to listing that account's applications and changing their status. Job Watcher

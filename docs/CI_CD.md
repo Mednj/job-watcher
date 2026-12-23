@@ -19,9 +19,9 @@ machine outside GitHub is the home server that also runs production.
 
 ## The pipeline at a glance
 
-![Fast path: tested once, live about 4 minutes after a merge into dev](images/ci-cd-fast-path.png)
+[![Fast path: tested once, live about 4 minutes after a merge into dev](images/ci-cd-fast-path.webp)](images/ci-cd-fast-path.png)
 
-<sub>The diagrams on this page are made in Lucidchart.</sub>
+<sub>The diagrams on this page are made in Lucidchart and animated afterwards. Click one for the still picture.</sub>
 
 If either check on `dev` fails, nothing moves and the run turns red.
 
@@ -41,11 +41,11 @@ A run on a commit that already passed **Tests and Docker builds** skips the suit
 
 ## One release, minute by minute
 
-![One release in 14 steps, from the pull request to the healthy containers, about 4 minutes after the merge](images/ci-cd-release-steps.png)
+[![One release in 14 steps, from the pull request to the healthy containers, about 4 minutes after the merge](images/ci-cd-release-steps.webp)](images/ci-cd-release-steps.png)
 
 ## Where it runs
 
-![GitHub Actions uses a hosted runner in the cloud and a self-hosted runner on the home server, which deploys Job Watcher with Docker Compose and releases the n8n workflow](images/ci-cd-where-it-runs.png)
+[![GitHub Actions uses a hosted runner in the cloud and a self-hosted runner on the home server, which deploys Job Watcher with Docker Compose and releases the n8n workflow](images/ci-cd-where-it-runs.webp)](images/ci-cd-where-it-runs.png)
 
 The runner on the server only connects **out** to GitHub to pick up jobs; GitHub never logs in to the
 server. Secrets for production stay in `/etc/job-watcher.env` on the server and are never printed.
@@ -103,7 +103,7 @@ the automation key.
 Before the fast path, every branch repeated the same tests and two of those runs happened on the
 home server, about ten times slower than on GitHub:
 
-![Before: one change was tested 8 times and took 50 to 65 minutes to go live](images/ci-cd-before.png)
+[![Before: one change was tested 8 times and took 50 to 65 minutes to go live](images/ci-cd-before.webp)](images/ci-cd-before.png)
 
 | | Before (Dec 2026) | Fast path |
 |---|---|---|
