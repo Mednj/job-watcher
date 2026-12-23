@@ -1222,6 +1222,10 @@ def test_removing_a_search_needs_a_full_hold(page):
     assert remove.get_attribute("data-same") == "1"
     page.mouse.up()
     assert not deleted
+    # The postponed refresh swaps the button now; focusing before it would lose the focus.
+    page.wait_for_function(
+        "!document.querySelector('[data-search-action=delete]').dataset.same"
+    )
     # The keyboard works the same way.
     remove.focus()
     page.keyboard.down("Enter")
