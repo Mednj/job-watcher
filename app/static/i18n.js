@@ -163,6 +163,10 @@ const FR = {
   "Telegram off for this search": "Telegram désactivé pour cette recherche",
   "Edit": "Modifier",
   "Remove": "Supprimer",
+  "Hold to confirm": "Maintenir pour confirmer",
+  "Hold the button to confirm.": "Maintenez le bouton pour confirmer.",
+  "✓ Checked": "✓ Vérifiés",
+  "✓ Check queued": "✓ Demande envoyée",
   "A focused search is a faster start.": "Une recherche ciblée, c’est un départ plus rapide.",
   // Search dialog
   "A NEW SIGNAL ON YOUR RADAR": "UN NOUVEAU SIGNAL SUR LE RADAR",

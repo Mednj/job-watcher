@@ -310,7 +310,6 @@ $("automation-copy").addEventListener("click", async () => {
   }
 });
 $("automation-revoke").addEventListener("click", async () => {
-  if (!confirm("Revoke the key? The automation stops working immediately.")) return;
   try {
     await api("automation-key", { method: "DELETE" });
     hideAutomationKey();
