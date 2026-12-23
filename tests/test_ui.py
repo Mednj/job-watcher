@@ -2,6 +2,7 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -1339,3 +1340,31 @@ def test_switch_knob_stretches_and_is_not_rebuilt_while_sliding(page):
     assert min(widths) > 14 and max(widths) > 22, widths
     assert abs(widths[-1] - 16) < 1.5, widths
     page.locator('#searches [role="switch"][aria-checked="false"]').wait_for()
+
+
+def test_reset_link_sets_a_new_password(page, ui_server):
+    from app.auth import session_hash
+
+    page.request.post(
+        ui_server + "/api/auth/register",
+        data={"email": "forgot@example.com", "password": "forgotten-pass-1"},
+    )
+    db = sqlite3.connect(os.environ["UI_TEST_DB"])
+    with db:
+        db.execute(
+            "INSERT INTO password_resets SELECT id,?,? FROM users WHERE email='forgot@example.com'",
+            (session_hash("ui-reset-token"), time.time() + 60),
+        )
+    db.close()
+    page.goto(ui_server + "/#reset=ui-reset-token")
+    page.locator("#reset-password").fill("recovered-pass-1")
+    page.locator("#reset-confirm").fill("recovered-pass-2")
+    assert "reset=" not in page.url
+    page.get_by_role("button", name="Save new password", exact=True).click()
+    page.get_by_text("The two passwords don’t match.", exact=True).wait_for()
+    page.locator("#reset-confirm").fill("recovered-pass-1")
+    page.get_by_role("button", name="Save new password", exact=True).click()
+    page.locator("#login-username").fill("forgot@example.com")
+    page.locator("#login-password").fill("recovered-pass-1")
+    page.get_by_role("button", name="Sign in", exact=True).click()
+    page.locator("#current-user").get_by_text("forgot@example.com", exact=True).wait_for()

@@ -112,6 +112,10 @@ class Store:
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 expires_at REAL NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS password_resets (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                token_hash TEXT NOT NULL UNIQUE, expires_at REAL NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS automation_keys (
                 user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
                 key_hash TEXT NOT NULL UNIQUE,
@@ -473,6 +477,11 @@ class Store:
         row = self.db.execute("SELECT password_hash FROM users WHERE id=?", (user_id,)).fetchone()
         if not row or not verify_password(current_password, row[0]):
             return False
+        self._replace_password(user_id, new_password)
+        return True
+
+    def _replace_password(self, user_id, new_password):
+        """Set the password and end everything opened with the old one."""
         with self.db:
             self.db.execute(
                 "UPDATE users SET password_hash=? WHERE id=?",
@@ -480,7 +489,37 @@ class Store:
             )
             self.db.execute("DELETE FROM sessions WHERE user_id=?", (user_id,))
             self.db.execute("DELETE FROM automation_keys WHERE user_id=?", (user_id,))
-        return True
+            self.db.execute("DELETE FROM password_resets WHERE user_id=?", (user_id,))
+
+    def create_password_reset(self, email, lifetime):
+        """(user, one-time token) for an active account registered with this email, or None."""
+        row = self.db.execute(
+            "SELECT * FROM users WHERE email<>'' AND email=? COLLATE NOCASE AND active=1",
+            (email,),
+        ).fetchone()
+        if not row:
+            return None
+        token = secrets.token_urlsafe(32)
+        with self.db:
+            # One row per account: asking again replaces the previous link.
+            self.db.execute(
+                "INSERT OR REPLACE INTO password_resets(user_id,token_hash,expires_at) "
+                "VALUES (?,?,?)",
+                (row["id"], session_hash(token), time.time() + lifetime),
+            )
+        return dict(row), token
+
+    def reset_password(self, token, new_password):
+        """Use a reset link once; returns the account id, or None for a dead link."""
+        row = self.db.execute(
+            "SELECT users.id FROM password_resets JOIN users ON users.id=password_resets.user_id "
+            "WHERE token_hash=? AND expires_at>? AND users.active=1",
+            (session_hash(token), time.time()),
+        ).fetchone()
+        if not row:
+            return None
+        self._replace_password(row["id"], new_password)
+        return row["id"]
 
     def telegram_settings(self, user_id):
         row = self.db.execute(

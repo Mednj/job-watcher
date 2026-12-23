@@ -10,12 +10,12 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 import httpx
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from app import activity
+from app import activity, mailer
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
 from app.health import source_issues
@@ -26,6 +26,8 @@ from app.models import (
     ApplicationUpdate,
     LoginInput,
     PasswordChange,
+    PasswordForgotten,
+    PasswordReset,
     RecruiterBan,
     RegisterInput,
     SearchAlertsInput,
@@ -48,6 +50,12 @@ from app.store import AUTOMATION_PREFIX, Store
 from app.telegram import DeliveryError, Telegram, detect_chats
 
 STATIC = Path(__file__).parent / "static"
+RESET_LINK_SECONDS = 3600
+# Reachable without a session.
+PUBLIC_API = (
+    "/api/auth/login", "/api/auth/register", "/api/auth/forgot-password",
+    "/api/auth/reset-password",
+)
 logger = logging.getLogger(__name__)
 # httpx logs every request URL at INFO, and Telegram Bot API URLs contain the bot token.
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -117,8 +125,16 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             f'"/static/{asset}"', f'"/static/{asset}?v={digest}"'
         )
 
-    def check_auth_rate_limit(request, scope, maximum, window_seconds):
-        key = (scope, request.client.host if request.client else "unknown")
+    # Links in emails only ever use the configured address, never the request's Host header.
+    reset_origin = _normalize_origin(settings.public_origin or settings.mcp_public_url)
+    reset_enabled = bool(settings.mail_configured and reset_origin)
+    if reset_enabled:
+        dashboard_html = dashboard_html.replace(
+            'class="auth-switch hidden" id="forgot-entry"', 'class="auth-switch" id="forgot-entry"'
+        )
+
+    def check_auth_rate_limit(request, scope, maximum, window_seconds, key=None):
+        key = (scope, key or (request.client.host if request.client else "unknown"))
         now = time.time()
         recent = [stamp for stamp in auth_attempts.get(key, []) if now - stamp < window_seconds]
         if len(recent) >= maximum:
@@ -178,7 +194,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
     @app.middleware("http")
     async def protect_api(request: Request, call_next):
         if request.url.path.startswith("/api/"):
-            if request.url.path not in ("/api/auth/login", "/api/auth/register"):
+            if request.url.path not in PUBLIC_API:
                 supplied = request.headers.get("authorization", "")
                 token = supplied[7:] if supplied.startswith("Bearer ") else ""
                 automation = token.startswith(AUTOMATION_PREFIX)
@@ -415,6 +431,50 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         request.app.state.store.revoke_session(token)
         track(request, "password_changed")
         return {"ok": True, "detail": "Password changed; sign in again"}
+
+    @app.post("/api/auth/forgot-password", status_code=202)
+    async def forgot_password(
+        asked: PasswordForgotten, request: Request, background: BackgroundTasks
+    ):
+        if not reset_enabled:
+            raise HTTPException(503, "Password recovery by email is not available yet")
+        # Behind the reverse proxy everyone can share one address, hence the higher limit.
+        if not check_auth_rate_limit(request, "forgot", 30, 3600):
+            raise HTTPException(429, "Too many reset requests. Try again later.")
+        # The answer is the same whether or not the account exists, or its limit is reached.
+        if check_auth_rate_limit(request, "forgot-email", 3, 3600, key=asked.email):
+            background.add_task(send_reset_link, request, asked.email, asked.language)
+        return {"ok": True}
+
+    async def send_reset_link(request, email, language):
+        reset = request.app.state.store.create_password_reset(email, RESET_LINK_SECONDS)
+        if not reset:
+            return
+        user, token = reset
+        try:
+            # The token sits after "#", so it never reaches server or proxy logs.
+            message = mailer.reset_message(
+                settings.mail_from or settings.smtp_username, user["email"],
+                f"{reset_origin}/#reset={token}", language, RESET_LINK_SECONDS // 60,
+            )
+            await asyncio.to_thread(mailer.send, settings, message, user["email"])
+        except Exception as exc:
+            # Only the type: SMTP errors can quote addresses.
+            logger.error(
+                "Could not send the reset email for account %s: %s",
+                user["id"], type(exc).__name__,
+            )
+            track(request, "password_reset_failed", {"error": type(exc).__name__}, user["id"])
+        else:
+            track(request, "password_reset_sent", user_id=user["id"])
+
+    @app.post("/api/auth/reset-password")
+    async def reset_password(reset: PasswordReset, request: Request):
+        user_id = request.app.state.store.reset_password(reset.token, reset.new_password)
+        if not user_id:
+            raise HTTPException(400, "This reset link has expired or was already used.")
+        track(request, "password_reset", user_id=user_id)
+        return {"ok": True}
 
     @app.get("/api/monitoring/events")
     async def monitoring_events(

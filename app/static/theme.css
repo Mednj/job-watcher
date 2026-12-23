@@ -899,6 +899,7 @@ pre {
 /* Sign-up, getting started guide and the AI assistant (MCP) page. */
 .auth-switch { margin: 18px 0 0; font-size: 12px; color: var(--muted); }
 .auth-switch .text-button { margin-left: 4px; }
+#forgot-entry .text-button { margin-left: 0; padding-left: 0; }
 .signup-benefits { margin: 4px 0 18px; padding-left: 18px; color: var(--muted); font-size: 12px; line-height: 1.9; }
 .guide-link { margin-top: 8px; font-size: 11px; padding: 0; }
 #guide-dialog { width: 600px; }

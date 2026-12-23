@@ -97,7 +97,10 @@ def test_admin_key_is_refused_everywhere_else(two_accounts):
         ("GET", "/api/applications/{job_key}"),
         ("PUT", "/api/applications/{job_key}/status"),
     }
-    public = {"/api/auth/login", "/api/auth/register"}
+    public = {
+        "/api/auth/login", "/api/auth/register", "/api/auth/forgot-password",
+        "/api/auth/reset-password",
+    }
     checked = 0
     for path, operations in client.app.openapi()["paths"].items():
         if not path.startswith("/api/") or path in public:
