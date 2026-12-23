@@ -100,6 +100,13 @@ def test_dashboard_create_edit_remove_search(page):
     page.get_by_role("button", name="Saved searches").click()
     page.get_by_role("heading", name="UI smoke test", exact=True).wait_for()
     page.get_by_text("Paused", exact=True).wait_for()
+    alerts = page.get_by_role("switch", name="Telegram alerts", exact=True)
+    assert alerts.get_attribute("aria-checked") == "true"
+    alerts.click()
+    page.get_by_text("Telegram alerts off. New matches still appear").wait_for()
+    page.reload()
+    page.get_by_role("button", name="Saved searches").click()
+    page.locator('#searches [role="switch"][aria-checked="false"]').wait_for()
     page.get_by_role("button", name="Edit", exact=True).click()
     assert not page.locator("#search-linkedin").is_checked()
     page.locator("#search-linkedin").check()
@@ -1311,3 +1318,24 @@ def test_offer_search_unrolls_and_the_tab_pill_follows(page):
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
     pill, target = page.locator(".feed-tabs .glide-pill").bounding_box(), tab.bounding_box()
     assert all(abs(pill[k] - target[k]) < 1 for k in pill)
+
+
+def test_switch_knob_stretches_and_is_not_rebuilt_while_sliding(page):
+    _add_search(page)
+    switch = page.get_by_role("switch", name="Telegram alerts", exact=True)
+    # Read the knob on every frame, on the element that was clicked.
+    widths = switch.evaluate(
+        """async (button) => {
+          const knob = button.querySelector('.switch-knob'), seen = [];
+          button.click();
+          const end = performance.now() + 420;
+          while (performance.now() < end) {
+            await new Promise(requestAnimationFrame);
+            seen.push(button.isConnected ? knob.getBoundingClientRect().width : 0);
+          }
+          return seen;
+        }"""
+    )
+    assert min(widths) > 14 and max(widths) > 22, widths
+    assert abs(widths[-1] - 16) < 1.5, widths
+    page.locator('#searches [role="switch"][aria-checked="false"]').wait_for()

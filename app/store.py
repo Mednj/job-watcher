@@ -194,6 +194,13 @@ class Store:
                 source TEXT NOT NULL, job_key TEXT NOT NULL, seen_at REAL NOT NULL,
                 PRIMARY KEY(search_id, source, job_key)
             );
+            -- Matches a search found while its Telegram alerts were off: turning them
+            -- back on must not send this backlog.
+            CREATE TABLE IF NOT EXISTS muted_search_jobs (
+                search_id INTEGER NOT NULL REFERENCES searches(id) ON DELETE CASCADE,
+                job_key TEXT NOT NULL REFERENCES jobs(key) ON DELETE CASCADE,
+                PRIMARY KEY(search_id, job_key)
+            );
             CREATE TABLE IF NOT EXISTS health_alerts (
                 user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
                 source TEXT NOT NULL, kind TEXT NOT NULL, since REAL NOT NULL,
@@ -237,6 +244,12 @@ class Store:
         )
         if "user_id" not in {row[1] for row in self.db.execute("PRAGMA table_info(searches)")}:
             self.db.execute("ALTER TABLE searches ADD COLUMN user_id INTEGER NOT NULL DEFAULT 1")
+        if "telegram_alerts" not in {
+            row[1] for row in self.db.execute("PRAGMA table_info(searches)")
+        }:
+            self.db.execute(
+                "ALTER TABLE searches ADD COLUMN telegram_alerts INTEGER NOT NULL DEFAULT 1"
+            )
         # Move legacy shared recruiter bans into the initial administrator's private list.
         self.db.execute(
             "INSERT OR IGNORE INTO user_bans(user_id,name,normalized,created_at) "
@@ -617,6 +630,7 @@ class Store:
         ):
             data = {"id": row["id"], "user_id": row["user_id"], **json.loads(row["config"])}
             data["priority_companies"] = priority
+            data["telegram_alerts"] = bool(row["telegram_alerts"])
             states = [
                 dict(x)
                 for x in self.db.execute(
@@ -723,6 +737,44 @@ class Store:
                 self.db.execute("DELETE FROM search_seen WHERE search_id=?", (search_id,))
         return self.search(search_id, user_id)
 
+    def set_search_alerts(self, search_id, enabled, user_id=1):
+        """Turn one search's Telegram alerts on or off. It keeps scanning either way.
+
+        Kept out of the search config on purpose: editing a search cannot reset it, and
+        changing it neither restarts the scan schedule nor discards a running scan.
+        """
+        with self.db:
+            if not self.db.execute(
+                "UPDATE searches SET telegram_alerts=? WHERE id=? AND user_id=?",
+                (int(enabled), search_id, user_id),
+            ).rowcount:
+                return None
+            if not enabled:
+                # Alerts still queued for this search stop too, unless another search
+                # with alerts on also found the offer.
+                queued = [
+                    row[0]
+                    for row in self.db.execute(
+                        "SELECT state.job_key FROM user_job_state state "
+                        "JOIN search_jobs sj ON sj.job_key=state.job_key AND sj.search_id=? "
+                        "WHERE state.user_id=? AND state.status IN ('pending','failed') "
+                        "AND NOT EXISTS (SELECT 1 FROM search_jobs o "
+                        "JOIN searches s ON s.id=o.search_id WHERE o.job_key=state.job_key "
+                        "AND s.user_id=state.user_id AND s.telegram_alerts=1)",
+                        (search_id, user_id),
+                    )
+                ]
+                self.db.executemany(
+                    "UPDATE user_job_state SET status='muted',error=NULL "
+                    "WHERE user_id=? AND job_key=?",
+                    [(user_id, key) for key in queued],
+                )
+                self.db.executemany(
+                    "INSERT OR IGNORE INTO muted_search_jobs VALUES (?,?)",
+                    [(search_id, key) for key in queued],
+                )
+        return self.search(search_id, user_id)
+
     def delete_search(self, search_id, user_id=1):
         with self.db:
             return (
@@ -822,6 +874,7 @@ class Store:
         jobs = [job for job in jobs if job.key in tiers]
         now = time.time()
         new_count = 0
+        alerts_on = current["telegram_alerts"]
         with self.db:
             for job in jobs:
                 self.db.execute(
@@ -845,6 +898,8 @@ class Store:
                 if status == "pending" and self._alerted_elsewhere(current["user_id"], job, now):
                     # Same offer already alerted from another board: keep the earliest alert.
                     status = "duplicate"
+                if status == "pending" and not alerts_on:
+                    status = "muted"
                 state_cursor = self.db.execute(
                     "INSERT OR IGNORE INTO user_job_state "
                     "(user_id,job_key,status,detected_at,last_seen,match_tier) "
@@ -864,12 +919,28 @@ class Store:
                     # A near miss that now matches (e.g. a newly added term, or another
                     # search) is alerted; a possible match confirmed as strong is relabeled.
                     promoted = tier != "near" and self.db.execute(
-                        "UPDATE user_job_state SET status='pending',match_tier=?,"
+                        "UPDATE user_job_state SET status=?,match_tier=?,"
                         "detected_at=?,next_attempt=0 WHERE user_id=? AND job_key=? "
                         "AND status='near_miss'",
-                        (tier, now, current["user_id"], job.key),
+                        (
+                            "pending" if alerts_on else "muted",
+                            tier,
+                            now,
+                            current["user_id"],
+                            job.key,
+                        ),
                     ).rowcount
-                    new_count += bool(promoted)
+                    if tier != "near" and alerts_on and not promoted:
+                        # Only searches with alerts off had found this offer; this one
+                        # alerts. Its own matches from a time it was off stay quiet.
+                        promoted = self.db.execute(
+                            "UPDATE user_job_state SET status=?,detected_at=?,next_attempt=0 "
+                            "WHERE user_id=? AND job_key=? AND status='muted' "
+                            "AND NOT EXISTS (SELECT 1 FROM muted_search_jobs m "
+                            "WHERE m.search_id=? AND m.job_key=user_job_state.job_key)",
+                            (status, now, current["user_id"], job.key, search_id),
+                        ).rowcount and status == "pending"
+                    new_count += bool(promoted and alerts_on)
                     if tier == "strong":
                         self.db.execute(
                             "UPDATE user_job_state SET match_tier='strong' WHERE user_id=? "
@@ -892,6 +963,11 @@ class Store:
                 self.db.execute(
                     "INSERT OR IGNORE INTO search_jobs VALUES (?,?)", (search_id, job.key)
                 )
+                if not alerts_on and tier != "near":
+                    self.db.execute(
+                        "INSERT OR IGNORE INTO muted_search_jobs VALUES (?,?)",
+                        (search_id, job.key),
+                    )
             self.db.execute(
                 "UPDATE search_sources SET initialized=1,last_check=?,last_success=?,next_check=?,"
                 "last_duration_ms=?,last_count=?,last_new=?,failures=0,error=NULL,"
@@ -1424,7 +1500,8 @@ class Store:
         with self.db:
             self.db.execute(
                 "UPDATE user_job_state SET status=?,attempts=attempts+1,error=?,next_attempt=? "
-                "WHERE user_id=? AND job_key=?",
+                # Alerts turned off while this one was being sent: do not queue it again.
+                "WHERE user_id=? AND job_key=? AND status!='muted'",
                 ("failed" if permanent else "pending", message, time.time() + delay, user_id, key),
             )
 
@@ -1461,7 +1538,7 @@ class Store:
         # Real new offers only: the first-scan baseline and near misses are not "found".
         found = self.db.execute(
             "SELECT sum(detected_at>=?),max(detected_at) FROM user_job_state "
-            "WHERE user_id=? AND status IN ('pending','sent','failed')",
+            "WHERE user_id=? AND status IN ('pending','sent','failed','muted')",
             (time.time() - 86400, user_id),
         ).fetchone()
         return {

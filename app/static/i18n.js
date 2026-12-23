@@ -154,6 +154,13 @@ const FR = {
   "Check all websites": "Vérifier tous les sites",
   "Pause": "Mettre en pause",
   "Resume": "Reprendre",
+  "Telegram alerts": "Alertes Telegram",
+  "New matches are sent to Telegram": "Les nouvelles offres sont envoyées sur Telegram",
+  "New matches only appear on your radar": "Les nouvelles offres apparaissent seulement sur votre radar",
+  "Telegram alerts on for this search.": "Alertes Telegram activées pour cette recherche.",
+  "Telegram alerts off. New matches still appear on your radar.":
+    "Alertes Telegram désactivées. Les nouvelles offres restent visibles sur votre radar.",
+  "Telegram off for this search": "Telegram désactivé pour cette recherche",
   "Edit": "Modifier",
   "Remove": "Supprimer",
   "Hold to confirm": "Maintenir pour confirmer",

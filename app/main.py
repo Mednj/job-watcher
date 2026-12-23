@@ -28,6 +28,7 @@ from app.models import (
     PasswordChange,
     RecruiterBan,
     RegisterInput,
+    SearchAlertsInput,
     SearchInput,
     Source,
     SynonymInput,
@@ -790,6 +791,20 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         if not result:
             raise HTTPException(404, "Search not found")
         track(request, "search_updated", activity.search_detail(config))
+        return result
+
+    @app.put("/api/searches/{search_id}/telegram")
+    async def set_search_alerts(search_id: int, body: SearchAlertsInput, request: Request):
+        result = request.app.state.store.set_search_alerts(
+            search_id, body.enabled, request.state.user["id"]
+        )
+        if not result:
+            raise HTTPException(404, "Search not found")
+        track(
+            request,
+            "search_alerts_on" if body.enabled else "search_alerts_off",
+            {"name": result["name"]},
+        )
         return result
 
     @app.get("/api/jobs/{job_key}/term-suggestions")
