@@ -59,6 +59,8 @@ def test_dashboard_versions_assets_to_bypass_stale_cdn_cache(tmp_path):
         assert {path for path, _ in assets} == {
             "/static/app.js",
             "/static/tracking.js",
+            "/static/charts.css",
+            "/static/charts.js",
             "/static/i18n.js",
             "/static/style.css",
             "/static/theme.css",
