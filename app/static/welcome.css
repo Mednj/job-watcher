@@ -723,3 +723,8 @@
 .welcome-foot > span:first-child {
   letter-spacing: normal;
 }
+#privacy-contact {
+  display: inline-block;
+  padding: 4px 0;
+  color: var(--accent);
+}

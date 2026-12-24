@@ -1425,6 +1425,7 @@ def test_welcome_page_leads_a_new_visitor_to_an_account(visitor):
     assert page.evaluate("document.querySelector('#register-privacy').validity.valueMissing")
     page.locator("#register-form [data-privacy]").click()
     page.get_by_role("heading", name="Privacy notice").wait_for()
+    assert page.locator("#privacy-contact").get_attribute("href").startswith("mailto:")
     page.locator("#privacy-dialog .dialog-actions button").click()
     assert not page.locator("#register-privacy").is_checked()
     page.locator("#register-privacy").check()
