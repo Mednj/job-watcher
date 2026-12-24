@@ -80,7 +80,7 @@ def page(ui_server):
         page.locator("#auth-dialog").wait_for(state="visible")
         page.locator("#login-username").fill("admin")
         page.locator("#login-password").fill("admin@")
-        page.get_by_role("button", name="Sign in", exact=True).click()
+        page.locator("#auth-form button[type=submit]").click()
         page.get_by_text("Radar online", exact=True).wait_for()
         yield page
         assert not errors, errors
@@ -221,8 +221,10 @@ def test_light_mode_is_saved_and_keeps_mobile_layout(page):
     page.evaluate('localStorage.removeItem("jw-theme")')
     page.reload()
     assert page.locator("html").get_attribute("data-theme") == "dark"
+    page.locator("#account-toggle").click()
     page.get_by_role("button", name="Light mode", exact=True).click()
     assert page.locator("html").get_attribute("data-theme") == "light"
+    page.locator("#account-toggle").click()
     assert page.get_by_role("button", name="Dark mode", exact=True).get_attribute(
         "aria-pressed"
     ) == "true"
@@ -382,7 +384,7 @@ def test_rejected_recruiter_ban_closes_popup_and_shows_reason(page):
 
 def test_account_registration_and_private_telegram_settings(page):
     page.evaluate('document.getElementById("auth-dialog").showModal()')
-    page.get_by_role("button", name="Create a free account", exact=True).click()
+    page.locator("#show-register").click()
     page.locator("#register-email").fill("New.Person@Example.com")
     page.locator("#register-password").fill("ui-private-pass-123")
     page.locator("#register-confirm").fill("ui-private-pass-124")
@@ -664,18 +666,18 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
     assert strip.locator(".health-chip.warning").count() == 2
     # Placeholder sources (APEC here) are left out of health tracking entirely.
     assert "not available" not in strip.inner_text()
-    assert page.locator("#kpi-healthy").inner_text() == "0/2"
     assert "Needs attention" not in strip.inner_text()
-    # The feed sits directly under the strip; stats and source cards are folded away.
+    # The feed sits directly under the strip; stats and source cards unfold from it.
     order = page.evaluate(
         "[...document.querySelectorAll("
         "'#page-radar :is(#health-strip, .feed-header, #radar-details)')]"
         ".map((el) => el.id || el.className)"
     )
-    assert order == ["health-strip", "feed-header", "radar-details"]
+    assert order == ["health-strip", "radar-details", "feed-header"]
     assert not page.locator("#connections").is_visible()
     strip.locator("[data-health-source='linkedin']").click()
     page.locator("#connections").wait_for()
+    assert page.locator("#kpi-healthy").inner_text() == "0/2"
     assert page.locator("#connections .connection", has_text="APEC").count() == 0
     # Boards no active search uses are hidden too.
     assert page.locator("#connections .connection", has_text="Welcome to the Jungle").count() == 0
@@ -882,6 +884,7 @@ def test_french_switch_translates_interface_but_not_offers_and_layout_fits_phone
     page.route("**/api/jobs?*", lambda route: route.fulfill(json=[job]))
     page.reload()
     page.locator(".job").wait_for()
+    page.locator("#account-toggle").click()
     page.get_by_role("button", name="Français").click()
     page.get_by_role("button", name="Radar d’offres").wait_for()
     assert page.evaluate("document.documentElement.lang") == "fr"
@@ -897,7 +900,7 @@ def test_french_switch_translates_interface_but_not_offers_and_layout_fits_phone
     page.get_by_role("button", name="Radar d’offres").wait_for()
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= window.innerWidth")
-    assert page.locator("#language-toggle").is_visible()
+    page.locator("#account-toggle").click()
     page.get_by_role("button", name="English").click()
     page.get_by_role("button", name="Opportunity radar").wait_for()
     assert page.locator("#job-query").get_attribute("placeholder") == "Search title, company…"
@@ -1133,11 +1136,13 @@ def test_automation_key_is_shown_once_then_replaced_and_revoked(page):
     # The section comes first, above the counts and the list.
     top = page.locator("#automation-panel").bounding_box()["y"]
     assert top < page.locator("#tracking-summary").bounding_box()["y"]
+    page.locator("#account-toggle").click()
     page.get_by_role("button", name="Français").click()
     page.get_by_text("ne lit jamais vos e-mails.").wait_for()
     page.get_by_text("Elle ne fonctionne que pour votre compte").wait_for()
     if os.getenv("UI_SHOTS"):
         page.screenshot(path=os.environ["UI_SHOTS"] + "/fr.png")
+    page.locator("#account-toggle").click()
     page.get_by_role("button", name="English").click()
     page.get_by_text("Job Watcher itself never reads your emails.").wait_for()
     if os.getenv("UI_SHOTS"):
@@ -1310,7 +1315,7 @@ def test_offer_search_unrolls_and_the_tab_pill_follows(page):
     page.wait_for_function(f"{clip}.includes('-4px')")
     assert page.locator("#source-filter").bounding_box() == before
     box.fill("devops")
-    page.locator("h1").first.click()
+    page.locator("#page-radar h1").click()
     page.wait_for_timeout(500)
     assert "-4px" in page.evaluate(clip)  # an active filter never hides
     tab = page.get_by_role("button", name="Near misses", exact=True)
@@ -1370,5 +1375,128 @@ def test_reset_link_sets_a_new_password(page, ui_server):
     page.get_by_role("button", name="Save new password", exact=True).click()
     page.locator("#login-username").fill("forgot@example.com")
     page.locator("#login-password").fill("recovered-pass-1")
-    page.get_by_role("button", name="Sign in", exact=True).click()
+    page.locator("#auth-form button[type=submit]").click()
     page.locator("#current-user").get_by_text("forgot@example.com", exact=True).wait_for()
+
+
+@pytest.fixture
+def visitor(ui_server):
+    """Opens the site as someone who has never used it, on any screen."""
+    from playwright.sync_api import sync_playwright
+
+    with sync_playwright() as playwright:
+        browser = playwright.chromium.launch(
+            headless=True, executable_path=os.getenv("BROWSER_EXECUTABLE")
+        )
+        errors = []
+
+        def visit(width=1440, height=900, **options):
+            page = browser.new_page(viewport={"width": width, "height": height}, **options)
+            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.goto(ui_server)
+            page.locator("#welcome-title").wait_for()
+            return page
+
+        yield visit
+        assert not errors, errors
+        browser.close()
+
+
+def test_welcome_page_leads_a_new_visitor_to_an_account(visitor):
+    page = visitor()
+    assert page.locator(".shell").is_hidden() and page.locator("#auth-dialog").is_hidden()
+    assert page.locator(".hero .primary").count() == 1
+    shot = page.locator("#hero-window img")
+    page.wait_for_function("document.querySelector('#hero-window img').naturalWidth > 0")
+    assert shot.get_attribute("src") == "/static/screens/desktop-dark-en.webp"
+    page.locator("#welcome [data-theme-toggle]").click()
+    page.locator("#welcome [data-language-toggle]").click()
+    page.get_by_role("heading", name="Postulez en premier.").wait_for()
+    assert shot.get_attribute("src") == "/static/screens/desktop-light-fr.webp"
+    page.locator("#welcome [data-language-toggle]").click()
+    page.locator(".hero-cta").click()
+    page.locator("#register-email").fill("first@example.com")
+    page.locator("#register-password").fill("a-first-password")
+    page.locator("#register-confirm").fill("a-first-password")
+    page.get_by_role("button", name="Create account", exact=True).click()
+    page.locator("#guide-dialog").wait_for(state="visible")
+    assert page.locator("#welcome").is_hidden()
+    page.locator("#guide-skip").click()
+    page.locator("#account-toggle").click()
+    page.locator("#logout").click()
+    page.locator("#welcome-title").wait_for()
+    assert page.locator(".shell").is_hidden()
+    # This browser has an account now: the next visit asks for it at once.
+    page.reload()
+    page.locator("#auth-dialog").wait_for(state="visible")
+    page.keyboard.press("Escape")
+    page.locator("#auth-dialog").wait_for(state="hidden")
+
+
+def test_offer_card_can_be_dragged_and_flips_without_moving(visitor):
+    page = visitor()
+    card = page.locator("#offer-card")
+    home = card.bounding_box()
+    x, y = home["x"] + 100, home["y"] + 80
+    page.mouse.move(x, y)
+    page.mouse.down()
+    page.mouse.move(x + 90, y - 60, steps=6)
+    assert card.bounding_box()["x"] > home["x"] + 40
+    page.mouse.up()
+    # Dropping it is not a press: it swings home on the same side.
+    assert card.get_attribute("aria-pressed") == "false"
+    page.wait_for_function(
+        "document.getElementById('offer-card').style.transform.startsWith('translate(0px, 0px)')"
+    )
+    card.focus()
+    page.keyboard.press("Enter")
+    assert card.get_attribute("aria-pressed") == "true"
+    assert page.locator(".offer-back").get_attribute("aria-hidden") == "false"
+
+
+def test_phone_menu_reaches_every_page_in_two_taps(page):
+    page.set_viewport_size({"width": 360, "height": 780})
+    more = page.locator("#nav-more-toggle")
+    assert page.locator("#nav-more").is_hidden()
+    for name in ("Priority companies", "Blocked recruiters", "Source performance", "User activity"):
+        more.click()
+        page.locator("#nav-more").get_by_role("button", name=name).click()
+        page.get_by_role("heading", name=name, level=1).wait_for()
+        page.locator("#nav-more").wait_for(state="hidden")
+        assert "has-current" in more.get_attribute("class")
+    page.get_by_role("button", name="My applications").click()
+    assert "has-current" not in more.get_attribute("class")
+    page.get_by_role("button", name="Opportunity radar").click()
+    # The filters are folded, and a filter in use stays visible on the button.
+    assert page.locator("#source-filter").is_hidden()
+    page.locator("#filters-toggle").click()
+    page.locator("#source-filter").select_option("linkedin")
+    page.locator("#filters-toggle.in-use").wait_for()
+
+
+def test_submit_button_shows_progress_and_sends_once(page):
+    sent = []
+
+    def slow(route):
+        if route.request.method == "POST":
+            sent.append(route.request.url)
+            page.wait_for_timeout(700)
+        route.continue_()
+
+    page.locator('[data-page="bans"]').click()
+    page.route("**/api/recruiter-bans", slow)
+    page.locator("#ban-name").fill("Slow Company")
+    button = page.locator("#ban-form button[type=submit]")
+    button.evaluate(
+        """(button) => {
+          window.seen = new Set();
+          new MutationObserver(() => button.classList.forEach((name) => window.seen.add(name)))
+            .observe(button, { attributes: true });
+          button.click();
+          setTimeout(() => button.click(), 200);
+        }"""
+    )
+    page.locator("#banned-recruiters").get_by_text("Slow Company").wait_for()
+    page.wait_for_function("window.seen.has('is-done')")
+    assert page.evaluate("window.seen.has('is-working')")
+    assert len(sent) == 1

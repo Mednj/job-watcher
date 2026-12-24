@@ -1,5 +1,6 @@
 import asyncio
 import hashlib
+import html
 import json
 import logging
 import time
@@ -118,7 +119,8 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         + "</script>",
     )
     for asset in (
-        "motion.js", "app.js", "tracking.js", "i18n.js", "style.css", "theme.css", "motion.css"
+        "motion.js", "app.js", "tracking.js", "welcome.js", "i18n.js",
+        "style.css", "theme.css", "motion.css", "welcome.css",
     ):
         digest = hashlib.sha256((STATIC / asset).read_bytes()).hexdigest()[:12]
         dashboard_html = dashboard_html.replace(
@@ -127,6 +129,12 @@ def create_app(settings: Settings | None = None, run_monitor=True):
 
     # Links in emails only ever use the configured address, never the request's Host header.
     reset_origin = _normalize_origin(settings.public_origin or settings.mcp_public_url)
+    if reset_origin:
+        # Chat apps only load a link preview picture from a full address.
+        dashboard_html = dashboard_html.replace(
+            'content="/static/link-preview.png"',
+            f'content="{html.escape(reset_origin)}/static/link-preview.png"',
+        )
     reset_enabled = bool(settings.mail_configured and reset_origin)
     if reset_enabled:
         dashboard_html = dashboard_html.replace(
