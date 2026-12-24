@@ -8,11 +8,13 @@
     <link rel="stylesheet" href="/static/style.css" />
     <link rel="stylesheet" href="/static/theme.css" />
     <link rel="stylesheet" href="/static/motion.css" />
+    <link rel="stylesheet" href="/static/charts.css" />
     <!-- employer-catalog -->
     <script src="/static/motion.js" defer></script>
     <script src="/static/app.js" defer></script>
     <script src="/static/tracking.js" defer></script>
     <script src="/static/i18n.js" defer></script>
+    <script src="/static/charts.js" defer></script>
     <link rel="manifest" href='/static/manifest.webmanifest' />
     <link rel="icon" href='/static/icon.svg' type="image/svg+xml" />
     <link rel="apple-touch-icon" href='/static/icon-192.png' />
@@ -649,47 +651,69 @@
               <p class="eyebrow">ADMINISTRATORS ONLY</p>
               <h1>Service monitoring<span>.</span></h1>
               <p class="subtitle">
-                Source failures, stalls, recoveries and the daily summary.
-                These are never sent to users' Telegram chats, which receive
-                job offers only.
+                Every check of every job board, as it happens. None of this is
+                sent to users' Telegram chats, which receive job offers only.
               </p>
             </div>
             <button class="secondary" id="monitoring-refresh">Refresh</button>
           </div>
           <div id="monitoring-incidents"></div>
-          <section class="oncall-card" id="oncall-card" aria-labelledby="oncall-title">
-            <div class="heading-row">
-              <div>
-                <h2 id="oncall-title">Phone paging</h2>
-                <p class="muted">
-                  Your phone rings through the free ntfy app when the scanner
-                  stops or JobTeaser or HelloWork go 10 minutes without a
-                  successful scan (LinkedIn: two missed 30-minute rounds). Each
-                  problem rings at most once an hour, until it recovers.
-                </p>
-              </div>
-              <button class="secondary" id="oncall-test" type="button">Send test page</button>
+          <div class="viz-bar">
+            <div class="viz-periods" id="monitoring-period" role="group" aria-label="Period">
+              <button type="button" data-period="1" aria-pressed="false">1 h</button>
+              <button type="button" data-period="6" aria-pressed="false">6 h</button>
+              <button type="button" data-period="24" aria-pressed="true">24 h</button>
+              <button type="button" data-period="96" aria-pressed="false">4 days</button>
+              <button type="button" data-period="168" aria-pressed="false">7 days</button>
             </div>
-            <div id="oncall-status" class="muted">Loading…</div>
-          </section>
+            <p class="viz-live"><span class="viz-dot"></span> <span id="monitoring-updated">Connecting…</span></p>
+            <button type="button" class="viz-pause" id="monitoring-pause" aria-pressed="false">Pause</button>
+          </div>
+          <div class="viz" id="monitoring-viz">
+            <section class="viz-card viz-wide" aria-labelledby="boards-title">
+              <div class="viz-head">
+                <div>
+                  <h2 id="boards-title">Job boards</h2>
+                  <p class="viz-note">Select a board to see only its graphs, or a moment to see its checks.</p>
+                </div>
+                <ul class="viz-legend">
+                  <li><i class="slot ok"></i> <span>Worked</span></li>
+                  <li><i class="slot partial"></i> <span>Partly refused</span></li>
+                  <li><i class="slot down"></i> <span>Failed</span></li>
+                  <li><i class="slot ok kept"></i> <span>Waiting for the next check</span></li>
+                </ul>
+              </div>
+              <div id="boards"></div>
+              <button type="button" class="text-button" id="boards-more" hidden></button>
+            </section>
+            <div class="viz-scope" id="monitoring-scope" hidden></div>
+            <section class="viz-card" id="chart-new"></section>
+            <section class="viz-card" id="chart-refused"></section>
+            <section class="viz-card" id="chart-duration"></section>
+            <section class="viz-card viz-wide" aria-labelledby="log-title" id="log-card">
+              <div class="viz-head">
+                <div>
+                  <h2 id="log-title">Latest checks</h2>
+                  <p class="viz-note" id="log-note"></p>
+                </div>
+                <button type="button" class="secondary" id="log-live" hidden>Back to latest</button>
+              </div>
+              <ol class="viz-log" id="checks-log"></ol>
+            </section>
+            <details class="viz-table viz-wide" id="monitoring-table">
+              <summary>Show the graphs as a table</summary>
+              <div class="table-wrap"><table class="performance"></table></div>
+            </details>
+          </div>
           <div class="heading-row checks-heading">
             <div>
               <h2>Check history</h2>
               <p class="muted">
-                Every request to every board: how many worked, how many were
-                refused ("too many requests" or blocked), and how long each board
-                went without a successful scan. Select a board for its log.
+                How many checks worked, how many were refused ("too many
+                requests" or blocked), and how long each board went without a
+                successful scan. Select a board for its log.
               </p>
             </div>
-            <label class="checks-window"
-              >Window
-              <select id="checks-hours">
-                <option value="6">6 h</option>
-                <option value="24" selected>24 h</option>
-                <option value="96">4 days</option>
-                <option value="168">7 days</option>
-              </select>
-            </label>
           </div>
           <div class="table-wrap">
             <table class="performance" id="checks-table">
@@ -711,6 +735,21 @@
             </table>
           </div>
           <div id="checks-detail"></div>
+          <section class="oncall-card" id="oncall-card" aria-labelledby="oncall-title">
+            <div class="heading-row">
+              <div>
+                <h2 id="oncall-title">Phone paging</h2>
+                <p class="muted">
+                  Your phone rings through the free ntfy app when the scanner
+                  stops or JobTeaser or HelloWork go 10 minutes without a
+                  successful scan (LinkedIn: two missed 30-minute rounds). Each
+                  problem rings at most once an hour, until it recovers.
+                </p>
+              </div>
+              <button class="secondary" id="oncall-test" type="button">Send test page</button>
+            </div>
+            <div id="oncall-status" class="muted">Loading…</div>
+          </section>
           <h2>Events</h2>
           <div id="monitoring-events" class="jobs"></div>
         </section>
@@ -727,7 +766,34 @@
             </div>
             <button class="secondary" id="activity-refresh">Refresh</button>
           </div>
+          <div class="viz-bar">
+            <div class="viz-periods" id="activity-period" role="group" aria-label="Period">
+              <button type="button" data-period="7" aria-pressed="false">7 days</button>
+              <button type="button" data-period="30" aria-pressed="true">30 days</button>
+              <button type="button" data-period="90" aria-pressed="false">90 days</button>
+            </div>
+            <p class="viz-live"><span class="viz-dot"></span> <span id="activity-updated">Connecting…</span></p>
+            <button type="button" class="viz-pause" id="activity-pause" aria-pressed="false">Pause</button>
+          </div>
+          <p class="viz-online" id="activity-online"></p>
           <div class="kpis" id="activity-kpis" role="group" aria-label="Usage totals"></div>
+          <div class="viz" id="activity-viz">
+            <section class="viz-card" id="chart-active"></section>
+            <section class="viz-card" id="chart-minutes"></section>
+            <section class="viz-card" id="chart-opened"></section>
+            <section class="viz-card viz-half" id="chart-week"></section>
+            <section class="viz-card viz-half" id="chart-features"></section>
+            <section class="viz-card viz-half" id="chart-funnel"></section>
+            <section class="viz-card viz-half" aria-labelledby="feed-title">
+              <h2 id="feed-title">Latest actions</h2>
+              <ol class="viz-log viz-feed" id="activity-feed" tabindex="0" aria-labelledby="feed-title"></ol>
+            </section>
+            <details class="viz-table viz-wide" id="activity-table">
+              <summary>Show the graphs as a table</summary>
+              <div class="table-wrap"><table class="performance"></table></div>
+            </details>
+          </div>
+          <h2 class="viz-section">Accounts</h2>
           <div class="table-wrap">
             <table class="performance activity-table">
               <thead>

@@ -15,7 +15,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from app import activity, mailer
+from app import activity, insights, mailer
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
 from app.health import source_issues
@@ -118,7 +118,8 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         + "</script>",
     )
     for asset in (
-        "motion.js", "app.js", "tracking.js", "i18n.js", "style.css", "theme.css", "motion.css"
+        "motion.js", "app.js", "tracking.js", "i18n.js", "style.css", "theme.css", "motion.css",
+        "charts.css", "charts.js",
     ):
         digest = hashlib.sha256((STATIC / asset).read_bytes()).hexdigest()[:12]
         dashboard_html = dashboard_html.replace(
@@ -544,6 +545,45 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             "hourly": checks.hourly(source, hours),
             "checks": checks.recent(source, limit, before),
         }
+
+    # The reports below are plain functions, so they run in a worker thread.
+    def require_admin(request):
+        if request.state.user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+
+    @app.get("/api/admin/checks-timeline")
+    def checks_timeline(request: Request, hours: int = Query(default=24)):
+        """Graphs of the Monitoring page: every source per slice of the window."""
+        require_admin(request)
+        if hours not in insights.WINDOWS:
+            raise HTTPException(422, "Unknown window")
+        with insights.connect(settings.database) as db:
+            return insights.checks_timeline(db, hours)
+
+    @app.get("/api/admin/checks-log")
+    def checks_log(
+        request: Request,
+        source: str | None = Query(default=None, max_length=60),
+        since: float | None = Query(default=None, ge=0),
+        until: float | None = Query(default=None, ge=0),
+        limit: int = Query(default=40, ge=1, le=200),
+    ):
+        """Latest individual checks, or those behind one slice of a graph."""
+        require_admin(request)
+        with insights.connect(settings.database) as db:
+            return insights.checks_log(db, source, since, until, limit)
+
+    @app.get("/api/admin/activity-report")
+    def activity_report(request: Request, days: int = Query(default=30)):
+        """Graphs of the User activity page, all accounts together, with the latest actions."""
+        require_admin(request)
+        if days not in insights.ACTIVITY_DAYS:
+            raise HTTPException(422, "Unknown period")
+        with insights.connect(settings.database) as db:
+            return {
+                **insights.activity_report(db, days, timezone=settings.timezone),
+                "feed": insights.activity_feed(db),
+            }
 
     @app.get("/api/mcp")
     async def mcp_info(request: Request):
