@@ -66,6 +66,8 @@ def test_dashboard_versions_assets_to_bypass_stale_cdn_cache(tmp_path):
             "/static/theme.css",
             "/static/motion.css",
             "/static/motion.js",
+            "/static/welcome.css",
+            "/static/welcome.js",
         }
         for path, version in assets:
             response = client.get(path + "?v=" + version)
@@ -239,7 +241,8 @@ def test_self_registration_creates_a_scoped_non_admin_account(tmp_path):
     with TestClient(create_app(settings, run_monitor=False)) as client:
         registered = client.post(
             "/api/auth/register",
-            json={"username": "newperson", "password": "newperson-password"},
+            json={"username": "newperson", "password": "newperson-password",
+                  "privacy_accepted": True},
         )
         assert registered.status_code == 201
         assert registered.json()["user"]["role"] == "user"

@@ -38,13 +38,13 @@ input.switch::before,
   background: #fff;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
   /* Going back: the left edge leads, the right edge catches up. */
-  transition: left 0.18s ease-out, right 0.28s 0.1s cubic-bezier(0.3, 1.2, 0.5, 1);
+  transition: left 0.14s ease-out, right 0.21s 0.08s cubic-bezier(0.3, 1.2, 0.5, 1);
 }
 input.switch:checked::before,
 :root .switch[aria-checked="true"] .switch-knob {
   left: 19px;
   right: 3px;
-  transition: right 0.18s ease-out, left 0.28s 0.1s cubic-bezier(0.3, 1.2, 0.5, 1);
+  transition: right 0.14s ease-out, left 0.21s 0.08s cubic-bezier(0.3, 1.2, 0.5, 1);
 }
 :root input.switch.switch:focus-visible {
   box-shadow: 0 0 0 3px rgba(124, 140, 255, 0.4);
@@ -68,7 +68,7 @@ input.switch:checked::before,
   opacity: 0.35;
   transform: scaleX(0);
   transform-origin: left;
-  transition: transform 0.35s ease-out;
+  transition: transform 0.25s ease-out;
   pointer-events: none;
 }
 [data-hold].holding {
@@ -120,16 +120,16 @@ nav .glide-pill {
 }
 
 /* ---------- Magnetic button ---------- */
-.primary[data-action="new-search"] {
+.primary:is([data-action="new-search"], [data-magnet]) {
   translate: var(--mx, 0) var(--my, 0);
-  transition: translate 0.45s cubic-bezier(0.2, 1.6, 0.4, 1), transform 0.12s, filter 0.15s;
+  transition: translate 0.28s cubic-bezier(0.2, 1.6, 0.4, 1), transform 0.12s, filter 0.15s;
 }
 .magnet-label {
   display: inline-block;
   translate: calc(var(--mx, 0px) * 0.6) calc(var(--my, 0px) * 0.6);
-  transition: translate 0.45s cubic-bezier(0.2, 1.6, 0.4, 1);
+  transition: translate 0.28s cubic-bezier(0.2, 1.6, 0.4, 1);
 }
-.pulled.primary[data-action="new-search"],
+.pulled.primary:is([data-action="new-search"], [data-magnet]),
 .pulled .magnet-label {
   transition-duration: 0.12s;
   transition-timing-function: ease-out;
@@ -202,7 +202,7 @@ nav .glide-pill {
   animation: sweep 1.3s linear infinite;
 }
 .revealing {
-  animation: sweep 0.6s ease-in-out both;
+  animation: sweep 0.29s ease-in-out both;
 }
 .revealing > .jobs {
   mask-image: linear-gradient(90deg, #000 calc(var(--sweep) - 25%), transparent var(--sweep));
@@ -223,7 +223,7 @@ nav .glide-pill {
   border-radius: 10px;
   opacity: 0;
   pointer-events: none;
-  transition: inset 0.3s cubic-bezier(0.3, 0.8, 0.3, 1), opacity 0.2s, clip-path 0.4s ease-out;
+  transition: inset 0.28s cubic-bezier(0.3, 0.8, 0.3, 1), opacity 0.2s, clip-path 0.28s ease-out;
 }
 [data-search-action="check"]::before {
   background: var(--line-strong);
@@ -263,8 +263,8 @@ nav .glide-pill {
 @media (min-width: 801px) {
   :root .search-expand.search-expand input {
     clip-path: inset(-4px round 14px);
-    transition: clip-path 0.34s cubic-bezier(0.3, 0.9, 0.3, 1),
-      background-position 0.34s cubic-bezier(0.3, 0.9, 0.3, 1), border-color 0.15s, box-shadow 0.15s;
+    transition: clip-path 0.28s cubic-bezier(0.3, 0.9, 0.3, 1),
+      background-position 0.28s cubic-bezier(0.3, 0.9, 0.3, 1), border-color 0.15s, box-shadow 0.15s;
   }
   :root .search-expand.search-expand input:placeholder-shown:not(:focus) {
     clip-path: inset(0 0 0 188px round 10px);
@@ -287,6 +287,75 @@ nav .glide-pill {
   }
 }
 
+/* ---------- Buttons: hover, pressed, loading, done ---------- */
+.primary, .secondary, .icon-button { position: relative; }
+.primary:active:not(:disabled), .secondary:active:not(:disabled) { transform: scale(0.97); filter: brightness(0.94); }
+@media (hover: hover) {
+  .primary:hover:not(:disabled) { box-shadow: var(--shadow-2); }
+}
+:is(.primary, .secondary)::before,
+:is(.primary, .secondary)::after {
+  pointer-events: none;
+}
+/* The button turns into the bar; how long the answer takes is unknown, so the bar runs. */
+:root .is-working.is-working:is(.primary, .secondary) {
+  color: transparent;
+  background: transparent;
+  border-color: transparent;
+  box-shadow: none;
+  opacity: 1;
+  cursor: progress;
+}
+.is-working:is(.primary, .secondary)::before {
+  content: "";
+  position: absolute;
+  inset: calc(50% - 4px) 0;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--line-strong) 30%, var(--accent) 50%, var(--line-strong) 70%) 0 0 / 300% 100%;
+  animation: running 1.1s linear infinite;
+}
+@keyframes running {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+:root .is-done.is-done:is(.primary, .secondary) { color: transparent; opacity: 1; }
+.is-done:is(.primary, .secondary)::after {
+  content: "✓";
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  color: #fff;
+  font-weight: 700;
+  animation: land 0.2s cubic-bezier(0.2, 1.6, 0.4, 1);
+}
+.is-done.secondary::after { color: var(--ok); }
+@keyframes land {
+  from { transform: scale(0.4); }
+}
+
+/* ---------- Shine: a soft light under the cursor, or one sweep on touch ---------- */
+:is(.job, .search-card, .tracking-card, .panel, .step)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: radial-gradient(260px circle at var(--sx, 50%) var(--sy, 50%), var(--shine), transparent);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+.lit:is(.job, .search-card, .tracking-card, .panel, .step)::before { opacity: 1; }
+.sweep:is(.job, .search-card, .tracking-card, .panel, .step)::before {
+  background: linear-gradient(105deg, transparent 35%, var(--shine) 50%, transparent 65%) 0 0 / 300% 100%;
+  opacity: 1;
+  animation: glint 0.29s ease-out both;
+}
+@keyframes glint {
+  from { background-position: 100% 0; }
+  to { background-position: 0 0; }
+}
+
 @media (prefers-reduced-motion: reduce) {
   input.switch,
   input.switch::before,
@@ -300,6 +369,15 @@ nav .glide-pill {
   .loading,
   .revealing {
     animation: none;
+  }
+  .is-working:is(.primary, .secondary)::before,
+  .is-done:is(.primary, .secondary)::after {
+    animation: none;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
   }
   .skeleton::after {
     display: none;

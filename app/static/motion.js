@@ -114,7 +114,8 @@ const Motion = (() => {
     let last = null;
     function place() {
       const item = container.querySelector(`${selector}.active`);
-      if (!item || !item.offsetWidth) {
+      // Hidden, or inside the phone's "More" sheet: not on this bar.
+      if (!item || !item.offsetWidth || item.offsetParent !== container) {
         pill.hidden = true;
         current = null;
         return;
@@ -127,7 +128,7 @@ const Motion = (() => {
       };
       if (last && current === item && Object.keys(box).every((side) => box[side] === last[side])) return;
       const animate = current && current !== item && !reduced.matches;
-      const lead = "180ms", trail = "380ms";
+      const lead = "150ms", trail = "290ms";
       const forward = last && box.left >= last.left, down = last && box.top >= last.top;
       pill.style.transitionDuration = animate
         ? [forward ? trail : lead, forward ? lead : trail, down ? trail : lead, down ? lead : trail].join(", ")
@@ -147,7 +148,7 @@ const Motion = (() => {
   }
 
   // ---------- Magnetic button: it leans toward the cursor, its label further ----------
-  const MAGNETIC = '.primary[data-action="new-search"]';
+  const MAGNETIC = '.primary[data-action="new-search"], .primary[data-magnet]';
   const REACH = 32;
   let pulled = null;
   let magnetFrame = 0;
@@ -212,7 +213,7 @@ const Motion = (() => {
     dialog.style.transformOrigin = `${trigger.x - box.left}px ${trigger.y - box.top}px`;
     dialog.animate(
       [{ transform: "scale(0.15)", opacity: 0 }, { opacity: 1, offset: 0.5 }, { transform: "none", opacity: 1 }],
-      { duration: 280, easing: "cubic-bezier(0.2, 0.9, 0.25, 1)" },
+      { duration: 260, easing: "cubic-bezier(0.2, 0.9, 0.25, 1)" },
     );
     trigger = null;
   }
@@ -222,6 +223,132 @@ const Motion = (() => {
   document.querySelectorAll("dialog").forEach((dialog) =>
     dialogs.observe(dialog, { attributes: true, attributeFilter: ["open"] }),
   );
+
+  // ---------- Menus grow from the button that opened them ----------
+  function menu(button, panel, { hide = "hidden" } = {}) {
+    const isOpen = () => button.getAttribute("aria-expanded") === "true";
+    function set(open, focus = false) {
+      if (open === isOpen()) return;
+      button.setAttribute("aria-expanded", String(open));
+      if (hide === "hidden") panel.hidden = !open;
+      else panel.classList.toggle(hide, open);
+      if (!open) return focus && button.focus();
+      if (focus) panel.querySelector("button:not(.hidden)")?.focus();
+      if (reduced.matches) return;
+      const from = button.getBoundingClientRect(), box = panel.getBoundingClientRect();
+      panel.style.transformOrigin =
+        `${from.left + from.width / 2 - box.left}px ${from.top + from.height / 2 - box.top}px`;
+      panel.animate(
+        [{ transform: "scale(0.3)", opacity: 0 }, { transform: "none", opacity: 1 }],
+        { duration: 180, easing: "cubic-bezier(0.2, 0.9, 0.25, 1)" },
+      );
+    }
+    // A click made with the keyboard has no pointer detail: move the focus inside.
+    button.addEventListener("click", (event) => set(!isOpen(), event.detail === 0));
+    document.addEventListener("click", (event) => {
+      if (isOpen() && !button.contains(event.target)) set(false);
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key === "Escape" && isOpen()) set(false, true);
+    });
+    for (const area of [button, panel])
+      area.addEventListener("focusout", (event) => {
+        const next = event.relatedTarget;
+        if (next && !panel.contains(next) && !button.contains(next)) set(false);
+      });
+  }
+
+  // ---------- Shine: a soft light under the cursor; one sweep per card on touch ----------
+  const SHINY = ".job, .search-card, .tracking-card, .panel, .step";
+  let lit = null;
+  let shineFrame = 0;
+  let pointer = null;
+  function light() {
+    const card = pointer && document.elementFromPoint(pointer.x, pointer.y)?.closest(SHINY);
+    if (lit && lit !== card) lit.classList.remove("lit");
+    lit = card || null;
+    if (!card) return;
+    const box = card.getBoundingClientRect();
+    card.style.setProperty("--sx", `${(pointer.x - box.left).toFixed(0)}px`);
+    card.style.setProperty("--sy", `${(pointer.y - box.top).toFixed(0)}px`);
+    card.classList.add("lit");
+  }
+  function moveLight(event) {
+    if (event.pointerType !== "mouse" || !finePointer.matches || reduced.matches) return;
+    pointer = { x: event.clientX, y: event.clientY };
+    cancelAnimationFrame(shineFrame);
+    shineFrame = requestAnimationFrame(light);
+  }
+  document.addEventListener("pointermove", moveLight, { passive: true });
+  document.documentElement.addEventListener("pointerleave", () => {
+    pointer = null;
+    light();
+  });
+  const swept = new Set();
+  const cardName = (card) =>
+    card.querySelector("[data-job-open], [data-tracking-edit], [data-id]")?.outerHTML.slice(0, 160) ||
+    card.querySelector("h2, h3")?.textContent || "";
+  const sweeper = new IntersectionObserver((entries) => {
+    for (const { target, isIntersecting } of entries) {
+      if (!isIntersecting) continue;
+      sweeper.unobserve(target);
+      const name = cardName(target);
+      if (swept.has(name)) continue;
+      swept.add(name);
+      target.classList.add("sweep");
+      setTimeout(() => target.classList.remove("sweep"), 320);
+    }
+  }, { threshold: 0.5 });
+  function watchCards(root) {
+    if (finePointer.matches || reduced.matches || !root.querySelectorAll) return;
+    if (root.matches?.(SHINY)) sweeper.observe(root);
+    root.querySelectorAll(SHINY).forEach((card) => sweeper.observe(card));
+  }
+  new MutationObserver((records) => {
+    for (const record of records) record.addedNodes.forEach(watchCards);
+    // A list rebuilt under a still cursor keeps its light.
+    if (lit && !lit.isConnected) light();
+  }).observe(document.body, { childList: true, subtree: true });
+  watchCards(document.body);
+
+  // ---------- Buttons: loading, then done, for every change sent to the server ----------
+  let asked = null;
+  let askedAt = 0;
+  const askedBy = (button) => {
+    asked = button?.closest?.(".primary, .secondary") || null;
+    askedAt = performance.now();
+  };
+  document.addEventListener("click", (event) => askedBy(event.target), true);
+  document.addEventListener(
+    "submit",
+    (event) => {
+      if (event.submitter?.getAttribute("aria-busy") === "true") {
+        // Already on its way: a second press must not send it twice.
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        return;
+      }
+      askedBy(event.submitter);
+    },
+    true,
+  );
+  function work(answer) {
+    const button = asked;
+    if (!button || performance.now() - askedAt > 1500 || button.dataset.searchAction === "check") return answer;
+    const slow = setTimeout(() => button.classList.add("is-working"), 150);
+    button.classList.remove("is-done");
+    button.setAttribute("aria-busy", "true");
+    const settle = (done) => {
+      clearTimeout(slow);
+      button.classList.remove("is-working");
+      button.removeAttribute("aria-busy");
+      if (!done) return;
+      button.classList.add("is-done");
+      setTimeout(() => button.classList.remove("is-done"), 900);
+    };
+    answer.then(() => settle(true), () => settle(false));
+    return answer;
+  }
 
   // ---------- Skeleton handoff: the shimmer uncovers the offers as it passes ----------
   const stage = document.getElementById("jobs-stage");
@@ -241,7 +368,7 @@ const Motion = (() => {
     stage.classList.remove("loading");
     if (reduced.matches) return;
     stage.classList.add("revealing");
-    revealTimer = setTimeout(() => stage.classList.remove("revealing"), 600);
+    revealTimer = setTimeout(() => stage.classList.remove("revealing"), 290);
   }
 
   // ---------- Button to progress: the button is the bar while the work runs ----------
@@ -268,5 +395,7 @@ const Motion = (() => {
 
   glide(document.querySelector(".feed-tabs"), "button");
   glide(document.querySelector(".sidebar nav"), ".nav-item");
-  return { busy, whenIdle, showSkeleton, revealContent, progress };
+  menu(document.getElementById("account-toggle"), document.getElementById("account-menu"));
+  menu(document.getElementById("nav-more-toggle"), document.getElementById("nav-more"), { hide: "open" });
+  return { busy, whenIdle, showSkeleton, revealContent, progress, work, reduced, finePointer };
 })();

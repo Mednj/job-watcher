@@ -27,7 +27,8 @@ def test_sign_up_with_email_then_sign_in_with_it(tmp_path):
     with _client(tmp_path) as client:
         created = client.post(
             "/api/auth/register",
-            json={"email": " Mo.Person@Example.COM ", "password": "a-long-password"},
+            json={"email": " Mo.Person@Example.COM ", "password": "a-long-password",
+                  "privacy_accepted": True},
         )
         assert created.status_code == 201, created.text
         assert created.json()["user"] == {
@@ -35,10 +36,19 @@ def test_sign_up_with_email_then_sign_in_with_it(tmp_path):
         }
         again = client.post(
             "/api/auth/register",
-            json={"email": "mo.person@example.com", "password": "another-password"},
+            json={"email": "mo.person@example.com", "password": "another-password",
+                  "privacy_accepted": True},
         )
         assert again.status_code == 409
         assert "already uses that email" in again.json()["detail"]
+        refused = client.post(
+            "/api/auth/register", json={"email": "new@example.com", "password": "a-long-password"}
+        )
+        assert refused.status_code == 422 and "privacy notice" in refused.text
+        accepted = client.app.state.store.db.execute(
+            "SELECT username, privacy_accepted_at IS NOT NULL FROM users ORDER BY id"
+        ).fetchall()
+        assert [tuple(row) for row in accepted] == [("admin", 0), ("mo.person@example.com", 1)]
         assert client.post(
             "/api/auth/register", json={"email": "not-an-email", "password": "a-long-password"}
         ).status_code == 422
@@ -81,7 +91,9 @@ def test_mcp_requests_are_counted_per_account_and_shown_to_admins(tmp_path):
     with _client(tmp_path) as client:
         admin = _admin(client)
         user = client.post(
-            "/api/auth/register", json={"email": "u@example.com", "password": "a-long-password"}
+            "/api/auth/register",
+            json={"email": "u@example.com", "password": "a-long-password",
+                  "privacy_accepted": True},
         ).json()
         mcp = {"Authorization": "Bearer " + user["token"], "User-Agent": "job-watcher-mcp"}
         assert client.get("/api/jobs?sort=discovered_desc", headers=mcp).status_code == 200

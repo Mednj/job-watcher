@@ -4,15 +4,32 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="theme-color" content="#08090d" />
-    <title>Job Watcher · Your next move</title>
+    <title>Job Watcher · Be first to apply</title>
+    <meta name="description" content="Job Watcher surveille LinkedIn, HelloWork, Welcome to the Jungle et des dizaines d’autres sites d’emploi en France, et vous envoie chaque nouvelle offre sur votre téléphone." />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="Job Watcher" />
+    <meta property="og:locale" content="fr_FR" />
+    <meta property="og:title" content="Job Watcher · Postulez en premier" />
+    <meta property="og:description" content="Les nouvelles offres d’emploi en France, sur votre téléphone dès qu’elles sont repérées. Gratuit." />
+    <meta property="og:image" content="/static/link-preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- Decided before the first paint, so neither page flashes behind the other. -->
+    <script>
+      if (!sessionStorage.getItem("jw-token")) document.documentElement.classList.add("signed-out");
+    </script>
+    <link rel="preload" href="/static/instrument-sans.woff2" as="font" type="font/woff2" crossorigin />
     <link rel="stylesheet" href="/static/style.css" />
     <link rel="stylesheet" href="/static/theme.css" />
     <link rel="stylesheet" href="/static/motion.css" />
+    <link rel="stylesheet" href="/static/welcome.css" />
     <link rel="stylesheet" href="/static/charts.css" />
     <!-- employer-catalog -->
     <script src="/static/motion.js" defer></script>
     <script src="/static/app.js" defer></script>
     <script src="/static/tracking.js" defer></script>
+    <script src="/static/welcome.js" defer></script>
     <script src="/static/i18n.js" defer></script>
     <script src="/static/charts.js" defer></script>
     <link rel="manifest" href='/static/manifest.webmanifest' />
@@ -21,118 +38,252 @@
     <meta name="apple-mobile-web-app-capable" content="yes" />
   </head>
   <body>
+    <svg class="icon-sprite" aria-hidden="true">
+      <symbol id="i-radar" viewBox="0 0 24 24"><path d="M19.07 4.93A10 10 0 0 0 6.99 3.34" /> <path d="M4 6h.01" /> <path d="M2.29 9.62a10 10 0 1 0 19.02-1.27" /> <path d="M16.24 7.76a6 6 0 1 0-8.01 8.91" /> <path d="M12 18h.01" /> <path d="M17.99 11.66a6 6 0 0 1-2.22 5.01" /> <circle cx="12" cy="12" r="2" /> <path d="m13.41 10.59 5.66-5.66" /></symbol>
+      <symbol id="i-searches" viewBox="0 0 24 24"><path d="m21 21-4.34-4.34" /> <circle cx="11" cy="11" r="8" /></symbol>
+      <symbol id="i-applications" viewBox="0 0 24 24"><path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" /> <rect width="20" height="14" x="2" y="6" rx="2" /></symbol>
+      <symbol id="i-delivery" viewBox="0 0 24 24"><path d="M10.03 15.76a3 3 0 0 0-1.8-1.8l-5.71-2.08a1 1 0 0 1 .1-1.8l17-7a1 1 0 0 1 1.3 1.3l-7 17a1 1 0 0 1-1.86-.04z" /> <path d="M20.7 3.3 9.34 14.66" /></symbol>
+      <symbol id="i-priority" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.12 2.12 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.12 2.12 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.12 2.12 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.12 2.12 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.12 2.12 0 0 0 1.597-1.16z" /></symbol>
+      <symbol id="i-bans" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10" /> <path d="M4.929 4.929 19.07 19.071" /></symbol>
+      <symbol id="i-mcp" viewBox="0 0 24 24"><path d="M11.017 2.814a1 1 0 0 1 1.966 0l1.051 5.558a2 2 0 0 0 1.594 1.594l5.558 1.051a1 1 0 0 1 0 1.966l-5.558 1.051a2 2 0 0 0-1.594 1.594l-1.051 5.558a1 1 0 0 1-1.966 0l-1.051-5.558a2 2 0 0 0-1.594-1.594l-5.558-1.051a1 1 0 0 1 0-1.966l5.558-1.051a2 2 0 0 0 1.594-1.594z" /> <path d="M20 2v4" /> <path d="M22 4h-4" /> <circle cx="4" cy="20" r="2" /></symbol>
+      <symbol id="i-performance" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16" /> <path d="M18 17V9" /> <path d="M13 17V5" /> <path d="M8 17v-3" /></symbol>
+      <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /> <path d="M16 3.128a4 4 0 0 1 0 7.744" /> <path d="M22 21v-2a4 4 0 0 0-3-3.87" /> <circle cx="9" cy="7" r="4" /></symbol>
+      <symbol id="i-monitoring" viewBox="0 0 24 24"><path d="M22 12h-2.48a2 2 0 0 0-1.93 1.46l-2.35 8.36a.25.25 0 0 1-.48 0L9.24 2.18a.25.25 0 0 0-.48 0l-2.35 8.36A2 2 0 0 1 4.49 12H2" /></symbol>
+      <symbol id="i-activity" viewBox="0 0 24 24"><path d="M14 4.1 12 6" /> <path d="m5.1 8-2.9-.8" /> <path d="m6 12-1.9 2" /> <path d="M7.2 2.2 8 5.1" /> <path d="M9.037 9.69a.498.498 0 0 1 .653-.653l11 4.5a.5.5 0 0 1-.074.949l-4.349 1.041a1 1 0 0 0-.74.739l-1.04 4.35a.5.5 0 0 1-.95.074z" /></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1" /> <circle cx="19" cy="12" r="1" /> <circle cx="5" cy="12" r="1" /></symbol>
+      <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" /></symbol>
+      <symbol id="i-theme" viewBox="0 0 24 24"><path d="M12 2v2" /> <path d="M14.837 16.385a6 6 0 1 1-7.223-7.222c.624-.147.97.66.715 1.248a4 4 0 0 0 5.26 5.259c.589-.255 1.396.09 1.248.715" /> <path d="M16 12a4 4 0 0 0-4-4" /> <path d="m19 5-1.256 1.256" /> <path d="M20 12h2" /></symbol>
+      <symbol id="i-language" viewBox="0 0 24 24"><path d="m5 8 6 6" /> <path d="m4 14 6-6 2-3" /> <path d="M2 5h12" /> <path d="M7 2h1" /> <path d="m22 22-5-10-5 10" /> <path d="M14 18h6" /></symbol>
+      <symbol id="i-key" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z" /> <circle cx="16.5" cy="7.5" r=".5" fill="currentColor" /></symbol>
+      <symbol id="i-out" viewBox="0 0 24 24"><path d="m16 17 5-5-5-5" /> <path d="M21 12H9" /> <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18" /> <path d="m6 6 12 12" /></symbol>
+    </svg>
+    <div class="welcome" id="welcome">
+      <header class="welcome-top">
+        <a class="brand" href="/" aria-label="Job Watcher home"
+          ><span class="brand-mark">↗</span><span>job<span class="brand-light">watcher</span></span></a
+        >
+        <div class="welcome-actions">
+          <button class="text-button" type="button" data-language-toggle lang="fr">Français</button>
+          <button class="icon-button" type="button" data-theme-toggle aria-label="Light mode" title="Light mode"><svg class="icon" aria-hidden="true"><use href="#i-theme" /></svg></button>
+          <button class="secondary" type="button" data-auth="auth-form">Sign in</button>
+        </div>
+      </header>
+      <main class="welcome-main">
+        <section class="hero" aria-labelledby="welcome-title">
+          <div class="rings" aria-hidden="true"></div>
+          <div class="hero-copy">
+            <h1 id="welcome-title">Be first to apply.</h1>
+            <p class="hero-lead">
+              Job Watcher checks LinkedIn, HelloWork, Welcome to the Jungle and dozens of other sites in France for you. On most of them, a new offer reaches your phone almost instantly.
+            </p>
+            <button class="primary hero-cta" type="button" data-auth="register-form" data-magnet>Create a free account</button>
+            <p class="hero-note">All you need is an email address.</p>
+          </div>
+          <div class="hero-stage">
+            <div class="window" id="hero-window">
+              <picture>
+                <source media="(max-width: 800px)" width="780" height="1240" data-shot="phone" />
+                <img data-shot="desktop" width="1600" height="1000" alt="The Job Watcher dashboard with a list of new offers" />
+              </picture>
+            </div>
+            <div class="offer-spot">
+              <button class="offer-card" id="offer-card" type="button" aria-pressed="false" aria-describedby="offer-hint">
+                <span class="offer-inner">
+                  <span class="offer-face offer-front">
+                    <span class="offer-top"><span class="source-logo has-img"><img class="source-logo-img" src="/logos/hellowork.png" alt="" width="40" height="40" decoding="async" /></span><span class="tag new">New</span></span>
+                    <span class="offer-title" translate="no">Chef de projet marketing H/F</span>
+                    <span class="offer-meta"><b translate="no">Atelier Lumen</b><span translate="no">Lyon (69) · CDI</span></span>
+                    <span class="offer-foot"><span>Published 1 min ago</span><span class="offer-example">Example</span></span>
+                  </span>
+                  <span class="offer-face offer-back" aria-hidden="true">
+                    <span class="offer-app"><svg class="icon" aria-hidden="true"><use href="#i-delivery" /></svg><span>Telegram</span></span>
+                    <span class="offer-bubble">
+                      <b>⚡ Published 1 min ago</b>
+                      <b translate="no">Chef de projet marketing H/F</b>
+                      <span translate="no">Atelier Lumen · Lyon (69) · CDI</span>
+                      <span class="offer-link">View &amp; apply</span>
+                    </span>
+                    <span class="offer-keys"><span>✓ Applied</span><span>Not relevant</span></span>
+                  </span>
+                </span>
+              </button>
+              <p class="offer-hint" id="offer-hint">Drag the card, or tap it to see the alert.</p>
+            </div>
+          </div>
+        </section>
+        <section class="speed" aria-labelledby="speed-title">
+          <div>
+            <h2 id="speed-title">Fast is the whole point.</h2>
+            <p>New offers fill up quickly. Job Watcher tells you while they are still fresh.</p>
+          </div>
+          <dl class="speed-facts">
+            <div><dt>between two checks on most sites</dt><dd>~1 min</dd></div>
+            <div><dt>from finding an offer to your phone</dt><dd>~2 s</dd></div>
+            <div><dt>day and night, weekends included</dt><dd>24/7</dd></div>
+          </dl>
+          <p class="speed-note">Typical times. LinkedIn is checked about every 30 minutes.</p>
+        </section>
+        <section class="steps" aria-labelledby="steps-title">
+          <h2 id="steps-title">Set it up once. It keeps looking.</h2>
+          <div class="steps-grid">
+            <article class="step">
+              <div class="step-visual step-query" aria-hidden="true">
+                <span class="query-line"><small>Keyword</small><b translate="no">marketing</b></span>
+                <span class="query-line"><small>Location</small><b translate="no">Lyon</b></span>
+                <span class="query-line"><small>Contract</small><b translate="no">CDI</b></span>
+              </div>
+              <h3>Say what you want</h3>
+              <p>A keyword, a place and a contract. Common variants of a job title are matched too.</p>
+            </article>
+            <article class="step">
+              <div class="step-visual step-sites" aria-hidden="true"><span class="source-logo has-img"><img class="source-logo-img" src="/logos/linkedin.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/hellowork.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/wttj.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/francetravail.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/jobteaser.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/polytech.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/quirecrute.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/airbus.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/sanofi.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/schneider.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/google.png" alt="" width="40" height="40" decoding="async" /></span><span class="source-logo has-img"><img class="source-logo-img" src="/logos/amazon.png" alt="" width="40" height="40" decoding="async" /></span></div>
+              <h3>It checks the sites</h3>
+              <p>The big job boards and the career sites of large companies, without opening a single tab.</p>
+            </article>
+            <article class="step">
+              <div class="step-visual step-track" aria-hidden="true">
+                <span class="track-line done">Applied</span>
+                <span class="track-line done">Interviewing</span>
+                <span class="track-line">Offer received</span>
+              </div>
+              <h3>Apply, then keep track</h3>
+              <p>Each alert links straight to the offer. Your applications stay together in one list.</p>
+            </article>
+          </div>
+        </section>
+        <section class="questions" aria-labelledby="questions-title">
+          <div>
+            <h2 id="questions-title">Good to know</h2>
+            <button class="secondary" type="button" data-auth="register-form">Create a free account</button>
+          </div>
+          <div class="questions-list">
+            <details>
+              <summary>Which sites does it check?</summary>
+              <p id="welcome-boards" translate="no"></p>
+              <p>And the career sites of these companies:</p>
+              <p id="welcome-employers" translate="no"></p>
+            </details>
+            <details>
+              <summary>Does it apply for me?</summary>
+              <p>No. It finds the offers and tells you fast. You open the offer and apply on the original site.</p>
+            </details>
+            <details>
+              <summary>Do I need Telegram?</summary>
+              <p>Only to get alerts on your phone. Without it, your offers still appear on your dashboard.</p>
+            </details>
+            <details>
+              <summary>What happens to my information?</summary>
+              <p>It is used to run your account and send your alerts. It is never sold, and there are no ads.</p>
+              <button class="text-button" type="button" data-privacy>Read the privacy notice</button>
+            </details>
+          </div>
+        </section>
+      </main>
+      <footer class="welcome-foot">
+        <span>The offers on this page are examples, with invented companies.</span>
+        <button class="text-button" type="button" data-privacy>Privacy</button>
+      </footer>
+    </div>
     <div class="shell">
       <aside class="sidebar">
         <a class="brand" href="/" aria-label="Job Watcher home"
           ><span class="brand-mark">↗</span
           ><span
-            >job<span class="brand-light">watcher</span
-            ><small>THE FRENCH JOB RADAR</small></span
+            >job<span class="brand-light">watcher</span></span
           ></a
         >
-        <p class="nav-label">WORKSPACE</p>
         <nav aria-label="Main navigation">
-          <button class="nav-item active" data-page="radar">
-            <span>◉</span> Opportunity radar
-          </button>
-          <button class="nav-item" data-page="searches">
-            <span>⌕</span> Saved searches <b id="search-count">0</b>
-          </button>
-          <button class="nav-item" data-page="performance">
-            <span>▤</span> Source performance
-          </button>
-          <button class="nav-item" data-page="applications">
-            <span>✓</span> My applications <b id="tracking-count">0</b>
-          </button>
-          <button class="nav-item" data-page="delivery">
-            <span>↗</span> Telegram delivery
-          </button>
-          <button class="nav-item" data-page="mcp">
-            <span>✦</span> AI assistant (MCP)
-          </button>
-          <button class="nav-item hidden" id="users-nav" data-page="users">
-            <span>♙</span> Accounts
-          </button>
-          <button class="nav-item hidden" id="monitoring-nav" data-page="monitoring">
-            <span>⚑</span> Monitoring
-          </button>
-          <button class="nav-item hidden" id="activity-nav" data-page="activity">
-            <span>◔</span> User activity
-          </button>
-          <button class="nav-item" data-page="priority">
-            <span>★</span> Priority companies <b id="priority-count">0</b>
-          </button>
-          <button class="nav-item" data-page="bans">
-            <span>⊘</span> Blocked recruiters
-          </button>
+          <button class="nav-item active" data-page="radar" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-radar" /></svg><span class="nav-text">Opportunity radar</span><span class="nav-short" aria-hidden="true">Radar</span></button>
+          <button class="nav-item" data-page="searches"><svg class="icon" aria-hidden="true"><use href="#i-searches" /></svg><span class="nav-text">Saved searches</span><span class="nav-short" aria-hidden="true">Searches</span> <b id="search-count">0</b></button>
+          <button class="nav-item" data-page="applications"><svg class="icon" aria-hidden="true"><use href="#i-applications" /></svg><span class="nav-text">My applications</span><span class="nav-short" aria-hidden="true">Applications</span> <b id="tracking-count">0</b></button>
+          <button class="nav-item" data-page="delivery"><svg class="icon" aria-hidden="true"><use href="#i-delivery" /></svg><span class="nav-text">Telegram delivery</span><span class="nav-short" aria-hidden="true">Telegram</span></button>
+          <button class="nav-item nav-more-toggle" id="nav-more-toggle" type="button" aria-expanded="false" aria-controls="nav-more"><svg class="icon" aria-hidden="true"><use href="#i-more" /></svg><span>More</span></button>
+          <div class="nav-more" id="nav-more">
+          <p class="nav-label">Fine-tune</p>
+          <button class="nav-item" data-page="priority"><svg class="icon" aria-hidden="true"><use href="#i-priority" /></svg><span class="nav-text">Priority companies</span> <b id="priority-count">0</b></button>
+          <button class="nav-item" data-page="bans"><svg class="icon" aria-hidden="true"><use href="#i-bans" /></svg><span class="nav-text">Blocked recruiters</span></button>
+          <button class="nav-item" data-page="mcp"><svg class="icon" aria-hidden="true"><use href="#i-mcp" /></svg><span class="nav-text">AI assistant (MCP)</span></button>
+          <button class="nav-item" data-page="performance"><svg class="icon" aria-hidden="true"><use href="#i-performance" /></svg><span class="nav-text">Source performance</span></button>
+          <p class="nav-label hidden" id="admin-label">Admin</p>
+          <button class="nav-item hidden" id="users-nav" data-page="users"><svg class="icon" aria-hidden="true"><use href="#i-users" /></svg><span class="nav-text">Accounts</span></button>
+          <button class="nav-item hidden" id="monitoring-nav" data-page="monitoring"><svg class="icon" aria-hidden="true"><use href="#i-monitoring" /></svg><span class="nav-text">Monitoring</span></button>
+          <button class="nav-item hidden" id="activity-nav" data-page="activity"><svg class="icon" aria-hidden="true"><use href="#i-activity" /></svg><span class="nav-text">User activity</span></button>
+          </div>
         </nav>
         <div class="sidebar-bottom">
-          <div class="local-badge">
-            <span class="dot"></span> YOUR PERSONAL WATCHER
-          </div>
-          <p>Find it early.<br />Make your next move.</p>
           <button class="text-button guide-link" type="button" data-action="guide">
             Getting started guide
           </button>
-          <small>LinkedIn + HelloWork · v0.1</small>
         </div>
       </aside>
       <main>
         <header class="topbar">
-          <span
+          <span class="worker-state"
             ><span class="dot" id="worker-dot"></span>
-            <span id="worker-label">Connecting to your radar…</span></span
-          ><span class="account-actions"
-            ><span id="current-user"></span
-            ><button class="text-button" id="language-toggle" type="button" lang="fr">
-              Français
-            </button
-            ><button
-              class="text-button"
-              id="theme-toggle"
-              type="button"
-              aria-pressed="false"
-            >
-              Light mode
-            </button
-            ><button class="text-button" id="change-password">Password</button
-            ><button class="text-button" id="logout">Sign out</button
-            ><span id="updated">LOCAL WORKSPACE</span></span
-          >
+            <span id="worker-label">Connecting to your radar…</span
+            ><span id="updated"></span
+          ></span>
+          <div class="account-actions">
+            <button class="account-button" id="account-toggle" type="button" aria-expanded="false" aria-controls="account-menu">
+              <span id="current-user" translate="no"></span><span class="sr-only">Account menu</span><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg>
+            </button>
+            <div class="menu" id="account-menu" hidden>
+              <button type="button" id="language-toggle" data-language-toggle lang="fr" data-icon="language"><svg class="icon" aria-hidden="true"><use href="#i-language" /></svg><span>Français</span></button>
+              <button type="button" id="theme-toggle" data-theme-toggle aria-pressed="false"><svg class="icon" aria-hidden="true"><use href="#i-theme" /></svg><span>Light mode</span></button>
+              <button type="button" id="change-password"><svg class="icon" aria-hidden="true"><use href="#i-key" /></svg><span>Password</span></button>
+              <button type="button" id="logout"><svg class="icon" aria-hidden="true"><use href="#i-out" /></svg><span>Sign out</span></button>
+            </div>
+          </div>
         </header>
         <section class="page active" id="page-radar">
           <div class="heading-row">
-            <div>
-              <p class="eyebrow">A HEAD START ON YOUR NEXT ROLE</p>
-              <h1>Your opportunity radar<span>.</span></h1>
-              <p class="subtitle">
-                Fresh opportunities. One feed. Your next move starts here.
-              </p>
-            </div>
+            <h1>Your opportunity radar<span>.</span></h1>
             <button class="primary" data-action="new-search">
               ＋ New search
             </button>
           </div>
-          <div
-            class="health-strip"
-            id="health-strip"
-            role="status"
-            aria-live="polite"
-          ></div>
-          <div class="kpis" id="kpis" role="group" aria-label="Headline numbers">
-            <article class="kpi">
-              <strong id="kpi-found">0</strong><span>New offers in 24 h</span>
-            </article>
-            <article class="kpi">
-              <strong id="kpi-last">—</strong><span>Last offer found</span>
-            </article>
-            <article class="kpi">
-              <strong id="kpi-healthy">—</strong><span>Sources healthy</span>
-            </article>
-            <article class="kpi">
-              <strong id="kpi-latency">—</strong><span>Median alert time</span>
-            </article>
+          <div class="radar-line">
+            <div class="health-strip" id="health-strip" role="status" aria-live="polite"><span class="placeholder"></span></div>
+            <div class="kpis" id="kpis" role="group" aria-label="Headline numbers">
+              <article class="kpi"><span>New in 24 h</span><strong id="kpi-found">—</strong></article>
+              <article class="kpi"><span>Last offer</span><strong id="kpi-last">—</strong></article>
+              <article class="kpi"><span>Alert sent in</span><strong id="kpi-latency">—</strong></article>
+            </div>
+            <button type="button" class="text-button radar-more" id="radar-more" aria-expanded="false" aria-controls="radar-details"><span>All sources</span><svg class="icon" aria-hidden="true"><use href="#i-down" /></svg></button>
           </div>
+          <section class="radar-details" id="radar-details" aria-label="All sources and delivery stats" hidden>
+            <div class="stats">
+              <article class="stat">
+                <span>DISCOVERED JOBS</span><strong id="stat-jobs">0</strong
+                ><small>Across your saved searches</small>
+              </article>
+              <article class="stat">
+                <span>ALERTS DELIVERED</span><strong id="stat-sent">0</strong
+                ><small id="stat-queue">No alerts waiting</small>
+              </article>
+              <article class="stat">
+                <span>DETECTION → DELIVERY · MEDIAN</span
+                ><strong id="stat-latency">—</strong
+                ><small id="stat-latency-detail"
+                  >Typical time after discovery</small
+                >
+              </article>
+              <article class="stat">
+                <span>ACTIVE SEARCHES</span><strong id="stat-searches">0</strong
+                ><small>Independent checks for every source.</small>
+              </article>
+            </div>
+            <div class="section-heading">
+              <h2>Sources</h2>
+              <span class="muted kpi-healthy"><span>Working now:</span> <strong id="kpi-healthy">—</strong></span>
+            </div>
+            <div class="connections" id="connections"></div>
+            <details class="employer-panel" id="employer-connections-panel">
+              <summary>Company career sites <span id="employer-active-count" class="count">0 active</span></summary>
+              <div class="connections employer-connections" id="employer-connections"></div>
+            </details>
+          </section>
           <section id="telegram-banner" class="banner setup-guide" aria-labelledby="setup-guide-title">
             <span>↗</span>
             <div>
@@ -157,7 +308,6 @@
           </section>
           <div class="feed-header">
             <div>
-              <p class="eyebrow">THE LATEST ON YOUR RADAR</p>
               <h2>
                 Opportunities <span id="feed-count" class="count">0</span
                 ><span id="feed-new-count" class="count new hidden"></span>
@@ -172,7 +322,8 @@
                 name="jw-job-filter"
                 autocomplete="off" data-1p-ignore data-lpignore="true" data-bwignore data-form-type="other"
                 placeholder="Search title, company…"
-              /></span><label class="sr-only" for="source-filter"
+              /></span><button type="button" class="secondary filters-toggle" id="filters-toggle" aria-expanded="false" aria-controls="feed-filters">Filters</button
+              ><div class="feed-filters" id="feed-filters"><label class="sr-only" for="source-filter"
                 >Filter by platform</label
               ><select id="source-filter">
                 <option value="">All platforms</option>
@@ -202,7 +353,7 @@
                 <option value="discovered_desc" selected>Found: newest first</option>
                 <option value="published_desc">Published: newest first ↓</option>
                 <option value="published_asc">Published: oldest first ↑</option>
-              </select>
+              </select></div>
             </div>
           </div>
           <div
@@ -230,48 +381,15 @@
             </div>
           </div>
           <nav id="jobs-pager" class="jobs-pager" aria-label="Offer pages" hidden></nav>
-          <p class="footnote">
-            The first scan sends your initial matches. Later scans alert only on
-            new listings. Publication times are shown as reported by each
-            platform. Publication sorting is approximate for relative/day-only
-            dates; unknown dates appear last. Relative labels refer to the last
-            source check.
-          </p>
-          <details class="radar-details" id="radar-details">
-            <summary>
-              All sources and delivery stats
-              <span class="muted">Every connection, last success, and alert timing</span>
-            </summary>
-            <div class="stats">
-              <article class="stat">
-                <span>DISCOVERED JOBS</span><strong id="stat-jobs">0</strong
-                ><small>Across your saved searches</small>
-              </article>
-              <article class="stat">
-                <span>ALERTS DELIVERED</span><strong id="stat-sent">0</strong
-                ><small id="stat-queue">No alerts waiting</small>
-              </article>
-              <article class="stat">
-                <span>DETECTION → DELIVERY · MEDIAN</span
-                ><strong id="stat-latency">—</strong
-                ><small id="stat-latency-detail"
-                  >Typical time after discovery</small
-                >
-              </article>
-              <article class="stat">
-                <span>ACTIVE SEARCHES</span><strong id="stat-searches">0</strong
-                ><small>Independent checks for every source.</small>
-              </article>
-            </div>
-            <div class="section-heading">
-              <h2>Sources</h2>
-              <span class="muted">A clear view of what’s running</span>
-            </div>
-            <div class="connections" id="connections"></div>
-            <details class="employer-panel" id="employer-connections-panel">
-              <summary>Company career sites <span id="employer-active-count" class="count">0 active</span></summary>
-              <div class="connections employer-connections" id="employer-connections"></div>
-            </details>
+          <details class="fold">
+            <summary>How dates and alerts work</summary>
+            <p class="footnote">
+                The first scan sends your initial matches. Later scans alert only on
+              new listings. Publication times are shown as reported by each
+              platform. Publication sorting is approximate for relative/day-only
+              dates; unknown dates appear last. Relative labels refer to the last
+              source check.
+            </p>
           </details>
         </section>
         <section class="page" id="page-searches">
@@ -625,7 +743,7 @@
               <p class="eyebrow">WHAT REACHES YOU</p>
               <div class="message-preview">
                 <span class="telegram-label">JOB WATCHER · EXAMPLE ALERT</span>
-                <h3>⚡ Published 3 min ago · HelloWork</h3>
+                <h3>⚡ Published 1 min ago · HelloWork</h3>
                 <p>
                   <b>Cloud Engineer · Alternance</b><br />Company name · Paris ·
                   Alternance<br />🔎 Cloud Paris · Strong match
@@ -1180,6 +1298,7 @@
       </div>
     </dialog>
     <dialog id="auth-dialog">
+      <button type="button" class="close auth-close" data-close="auth-dialog" aria-label="Close">×</button>
       <form id="auth-form">
         <p class="eyebrow">YOUR PRIVATE RADAR</p>
         <h2>Sign in to Job Watcher</h2>
@@ -1258,7 +1377,7 @@
         <p class="eyebrow">A RADAR THAT’S YOURS</p>
         <h2>Create your account</h2>
         <ul class="signup-benefits">
-          <li>Job boards and company career sites checked every minute.</li>
+          <li>Job boards and company career sites checked day and night.</li>
           <li>New offers on your phone through your own Telegram bot.</li>
           <li>Private searches, priority companies and blocked recruiters.</li>
         </ul>
@@ -1289,6 +1408,14 @@
             autocomplete="new-password"
             required
         /></label>
+        <div class="consent">
+          <label class="consent-line"
+            ><input type="checkbox" id="register-privacy" required /><span
+              >I have read the privacy notice, and I agree that Job Watcher collects my information to run my account.</span
+            ></label
+          >
+          <button class="text-button" type="button" data-privacy>Read the privacy notice</button>
+        </div>
         <p class="search-error" id="register-error" role="alert"></p>
         <div class="dialog-actions">
           <button class="primary" type="submit">Create account</button>
@@ -1298,6 +1425,35 @@
           <button class="text-button" type="button" id="show-login">Sign in</button>
         </p>
       </form>
+    </dialog>
+    <dialog id="privacy-dialog" aria-labelledby="privacy-title">
+      <button type="button" class="close auth-close" data-close="privacy-dialog" aria-label="Close">×</button>
+      <h2 id="privacy-title">Privacy notice</h2>
+      <p>Job Watcher keeps only what it needs to find offers for you and alert you.</p>
+      <h3>What is collected</h3>
+      <ul>
+        <li>Your email address and your password, which is stored scrambled so nobody can read it.</li>
+        <li>Your searches, priority companies, blocked recruiters, opened offers, applications and notes.</li>
+        <li>If you connect Telegram: your bot’s token and your chat number.</li>
+        <li>How you use the site: sign-ins, type of device, time spent, words searched and main actions.</li>
+        <li>Your IP address, used to limit abuse. It can also appear in technical logs.</li>
+      </ul>
+      <h3>Why</h3>
+      <p>To run your account and send your alerts, and to keep the service working, safe and useful. The administrator can see how accounts are used.</p>
+      <h3>Who receives it</h3>
+      <p>Telegram delivers your alerts, and an email provider sends password reset links. Job sites receive the words of your searches, never your name or email. Your information is never sold or used for ads.</p>
+      <h3>How long</h3>
+      <p>Your account information is kept until you ask for its deletion. The log of your actions is erased after 180 days. A sign-in lasts 30 days at most.</p>
+      <h3>On your device</h3>
+      <p>Only what the site needs: your sign-in, language, theme and display choices. There are no advertising or tracking cookies.</p>
+      <h3>Your rights</h3>
+      <p>The law gives you the right to see, correct, receive or delete your information, to limit or object to its use, and to withdraw your agreement at any time. You can also complain to the CNIL (cnil.fr).</p>
+      <h3>Who to contact</h3>
+      <p>Job Watcher was created and is run by Mohamed Naja. For any question or request about your information, write to:</p>
+      <p><a id="privacy-contact" href="mailto:contact@mohamednaja.com" translate="no">contact@mohamednaja.com</a></p>
+      <div class="dialog-actions">
+        <button class="primary" type="button" data-close="privacy-dialog">Close</button>
+      </div>
     </dialog>
     <dialog id="password-dialog">
       <form id="password-form">

@@ -19,12 +19,13 @@ const lastVisitKey = "jw-last-visit";
 let newCutoff = Number(localStorage.getItem(lastVisitKey)) || Date.now() / 1000 - 3600;
 const isNewJob = (job) => !job.applied && job.first_seen > newCutoff;
 document.addEventListener("visibilitychange", () => {
+  if (!state.token) return;
   if (document.hidden) localStorage.setItem(lastVisitKey, String(Date.now() / 1000));
   else newCutoff = Number(localStorage.getItem(lastVisitKey)) || newCutoff;
 });
-window.addEventListener("pagehide", () =>
-  localStorage.setItem(lastVisitKey, String(Date.now() / 1000)),
-);
+window.addEventListener("pagehide", () => {
+  if (state.token) localStorage.setItem(lastVisitKey, String(Date.now() / 1000));
+});
 // Password managers sometimes put the saved login ("admin") into the offer
 // searches, which silently hides new offers. A search box only keeps text the
 // person typed, pasted or dropped there; anything else is wiped.
@@ -58,8 +59,15 @@ function setTheme(theme) {
   document.querySelector('meta[name="theme-color"]').content = light
     ? "#f6f7fb"
     : "#08090d";
-  $("theme-toggle").textContent = light ? "Dark mode" : "Light mode";
+  const label = light ? "Dark mode" : "Light mode";
+  $("theme-toggle").querySelector("span").textContent = label;
   $("theme-toggle").setAttribute("aria-pressed", String(light));
+  const quick = document.querySelector(".icon-button[data-theme-toggle]");
+  for (const [attribute, copy] of [["aria-label", "i18nAriaLabel"], ["title", "i18nTitle"]]) {
+    delete quick.dataset[copy];
+    quick.setAttribute(attribute, label);
+  }
+  document.dispatchEvent(new Event("jw-look"));
 }
 setTheme(localStorage.getItem(themePreferenceKey) === "light" ? "light" : "dark");
 const esc = (value) =>
@@ -182,7 +190,30 @@ function toast(message, error = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => ($("toast").className = ""), 5000);
 }
-async function api(path, { onResponse, ...options } = {}) {
+// The welcome page and the app are two views of one document; the class picks one.
+function showSignedIn(signedIn) {
+  document.documentElement.classList.toggle("signed-out", !signedIn);
+  if (signedIn) return;
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  // Nothing of this account stays behind for the next person to sign in.
+  state.status = null;
+  state.jobs = [];
+  state.page = 1;
+  $("jobs").replaceChildren();
+}
+function openAuth(view = "auth-form") {
+  authView(view);
+  if (!$("auth-dialog").open) $("auth-dialog").showModal();
+}
+// Someone who has used Job Watcher in this browser gets the sign-in box straight away.
+const knownVisitor = () =>
+  Object.keys(localStorage).some((key) => key === lastVisitKey || key.startsWith("jw-guide-"));
+// Every change goes through here, so the button that asked for it can show its progress.
+function api(path, options = {}) {
+  const answer = request(path, options);
+  return options.method && options.method !== "GET" ? Motion.work(answer) : answer;
+}
+async function request(path, { onResponse, ...options } = {}) {
   const response = await fetch(`/api/${path}`, {
     ...options,
     headers: {
@@ -195,7 +226,8 @@ async function api(path, { onResponse, ...options } = {}) {
     if (typeof clearTrackingWorkspace === "function") clearTrackingWorkspace();
     state.token = "";
     sessionStorage.removeItem("jw-token");
-    if (!$("auth-dialog").open) $("auth-dialog").showModal();
+    showSignedIn(false);
+    openAuth();
     throw new Error("Sign in to continue.");
   }
   const data = await response.json();
@@ -229,7 +261,14 @@ function page(name) {
     .forEach((el) => el.classList.toggle("active", el.id === `page-${name}`));
   document
     .querySelectorAll("[data-page]")
-    .forEach((el) => el.classList.toggle("active", el.dataset.page === name));
+    .forEach((el) => {
+      el.classList.toggle("active", el.dataset.page === name);
+      if (el.dataset.page === name) el.setAttribute("aria-current", "page");
+      else el.removeAttribute("aria-current");
+    });
+  // On phones the page may sit inside "More": light that button up instead.
+  $("nav-more-toggle").classList.toggle("has-current", Boolean($("nav-more").querySelector(".active")));
+  scrollTo(0, 0);
 }
 const isUnavailable = (source) =>
   (state.status?.unavailable_sources || []).includes(source);
@@ -269,6 +308,7 @@ function renderHealthStrip(active) {
     starting = watched.filter((h) => h.label === "Starting"),
     latest = Math.max(0, ...watched.map((h) => h.latest));
   const tone = !state.status.monitor_running || problems.length ? "warning" : "";
+  const shown = problems.slice(0, 3), more = problems.length - shown.length;
   const summary = !watched.length
     ? "No source is being watched yet"
     : `${ok.length} ${ok.length === 1 ? "source" : "sources"} watching${latest ? ` · last success ${esc(age(latest))}` : ""}`;
@@ -277,7 +317,7 @@ function renderHealthStrip(active) {
   $("kpi-healthy").textContent = watched.length ? `${ok.length}/${watched.length}` : "—";
   $("kpi-healthy").parentElement.classList.toggle("warning", ok.length < watched.length);
   $("health-strip").className = `health-strip ${tone}`;
-  $("health-strip").innerHTML = `<span class="health-summary"><span class="dot${tone ? " error" : ""}"></span>${state.status.monitor_running ? summary : "Monitoring stopped"}</span>${problems.map(chip).join("")}${starting.length ? `<span class="health-chip idle"><span>${starting.length} starting</span></span>` : ""}<button type="button" class="text-button health-details" data-health-source="">All sources</button>`;
+  $("health-strip").innerHTML = `<span class="health-summary"><span class="dot${tone ? " error" : ""}"></span>${state.status.monitor_running ? summary : "Monitoring stopped"}</span>${shown.map(chip).join("")}${more ? `<button type="button" class="health-chip warning" data-health-source=""><span>+${more} more</span></button>` : ""}${starting.length ? `<span class="health-chip idle"><span>${starting.length} starting</span></span>` : ""}`;
 }
 function renderStatus() {
   const s = state.status,
@@ -288,6 +328,7 @@ function renderStatus() {
   $("users-nav").classList.toggle("hidden", s.user?.role !== "admin");
   $("monitoring-nav").classList.toggle("hidden", s.user?.role !== "admin");
   $("activity-nav").classList.toggle("hidden", s.user?.role !== "admin");
+  $("admin-label").classList.toggle("hidden", s.user?.role !== "admin");
   $("stat-jobs").textContent = summary.jobs;
   $("kpi-found").textContent = summary.found_24h ?? 0;
   $("kpi-last").textContent = summary.last_found_at ? age(summary.last_found_at) : "—";
@@ -314,7 +355,7 @@ function renderStatus() {
     : "Monitoring stopped";
   $("worker-dot").classList.toggle("error", !s.monitor_running);
   $("updated").textContent =
-    `UPDATED ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
+    `Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
   const renderConnection = (source) => {
     const h = sourceHealth(source, active);
     return `<article class="connection${h.unavailable ? " unavailable" : ""}">${logo(source)}<div><h3>${sourceName(source)}</h3><p>${h.searches.length} active ${h.searches.length === 1 ? "search" : "searches"} · ${h.unavailable ? "No working integration yet" : h.latest ? `Last success ${esc(age(h.latest))}` : "Awaiting first scan"}</p>${h.searches.length && !h.unavailable ? pacingDescription(source) : ""}</div><span class="badge ${h.tone}">${h.label}</span></article>`;
@@ -405,7 +446,7 @@ function goToJobsPage(n) {
   const target = Math.min(Math.max(1, n), last);
   if (target === state.page) return;
   state.page = target;
-  document.querySelector(".feed-header")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  document.querySelector(".feed-header")?.scrollIntoView({ behavior: calmScroll(), block: "start" });
   coverFeed();
   void refresh();
 }
@@ -444,7 +485,7 @@ function renderJobs() {
   const newCount = state.jobs.filter((job) => isNewJob(job)).length;
   $("feed-new-count").textContent = `${newCount} new`;
   $("feed-new-count").classList.toggle("hidden", !newCount);
-  $("jobs").innerHTML = groupAcrossBoards(state.jobs)
+  const html = groupAcrossBoards(state.jobs)
     .map(({ job, others }) => {
       const badge = badges[job.status] || ["Unknown", "idle"];
       const possible =
@@ -466,7 +507,12 @@ function renderJobs() {
       return `<article class="job${job.applied ? " applied" : ""}${newTag ? " is-new" : ""}">${logo(job.source)}<div class="job-main"><h3><a translate="no" data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">${esc(job.title)}</a>${job.priority ? '<span class="tag priority" title="Priority company">★ Priority</span>' : ""}${newTag}${freshTag}${possible}${job.feedback === "not_relevant" ? '<span class="tag dismissed" title="You marked this offer not relevant from Telegram">Not relevant</span>' : ""}</h3><div class="job-meta"><span class="job-company" translate="no">${esc(job.company)}</span><button class="star-company${job.priority ? " active" : ""}" data-priority-company="${esc(job.company)}" data-priority-on="${job.priority ? "1" : ""}" aria-label="${job.priority ? "Remove priority company" : "Make priority company"}" title="${job.priority ? "Remove priority company" : "Make priority company"}">${job.priority ? "★" : "☆"}</button><span>⌖ ${esc(job.location)}</span>${job.contract ? `<span class="job-contract">${esc(job.contract)}</span>` : ""}<span>${esc(sourceName(job.source))}</span>${job.published_label ? `<span>Published ${esc(job.published_label)}</span>` : ""}${matched}</div>${others.length ? `<p class="also-on">Also on ${others.map((other) => `<a data-job-open="${esc(other.key)}" href="${esc(safeJobUrl(other.url))}" target="_blank" rel="noopener noreferrer">${esc(sourceName(other.source))}</a>`).join(", ")}</p>` : ""}${job.error ? `<p class="search-error">${esc(job.error)}</p>` : ""}${feedback}${job.applied ? `<button class="text-button" data-track-offer="${esc(job.key)}">${job.tracked ? "View progress" : "Track application"}</button>` : ""}</div><div class="job-right">${job.applied ? '<div class="application-status"><span>✓ Applied</span><span aria-hidden="true">·</span><button aria-label="Undo applied" data-job-undo="' + esc(job.key) + '">Undo</button></div>' : `<span class="badge ${badge[1]}">${badge[0]}</span>`}<small>Found ${esc(age(job.first_seen))}</small><a data-job-open="${esc(job.key)}" href="${esc(safeUrl)}" target="_blank" rel="noopener noreferrer">View & apply ↗</a></div></article>`;
     })
     .join("");
+  // Unchanged offers stay in place, so a hover or a focused link survives the refresh.
+  if (html === renderedJobs && $("jobs").querySelector(".job")) return;
+  renderedJobs = html;
+  $("jobs").innerHTML = html;
 }
+let renderedJobs = "";
 // F3: one card per offer across boards. The earliest-found copy leads (that is the
 // one that was alerted); copies on other boards are listed as "Also on" links.
 // Two postings on the same board stay separate: they can be two real openings.
@@ -582,6 +628,8 @@ async function refresh() {
   const view = state.feedView;
   if (!state.status && state.token) Motion.showSkeleton();
   try {
+    // On phones the filters are folded: say when one is hiding offers.
+    $("filters-toggle").classList.toggle("in-use", Boolean($("source-filter").value || $("posted-filter").value));
     const params = new URLSearchParams({
       limit: String(JOBS_PER_PAGE),
       offset: String((state.page - 1) * JOBS_PER_PAGE),
@@ -734,9 +782,15 @@ function updateContractNote() {
     : "HelloWork applies native contract filters. Experience categories use the platform’s own filters.";
   $("linkedin-schedule-note").hidden = !$("search-linkedin").checked;
 }
+const calmScroll = () => (matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth");
+function showRadarDetails(open) {
+  $("radar-details").hidden = !open;
+  $("radar-more").setAttribute("aria-expanded", String(open));
+}
 document.addEventListener("click", async (event) => {
   const button = event.target.closest("button");
   if (!button) return;
+  if (button.dataset.auth) openAuth(button.dataset.auth);
   if (button.dataset.page) {
     page(button.dataset.page);
     if (button.dataset.page === "users") refreshUsers();
@@ -755,14 +809,17 @@ document.addEventListener("click", async (event) => {
     if (button.dataset.page === "mcp") loadMcp();
   }
   if (button.hasAttribute("data-health-source")) {
-    $("radar-details").open = true;
+    showRadarDetails(true);
     const key = button.dataset.healthSource;
     if (employerCatalog[key]) $("employer-connections-panel").open = true;
     const target = key
       ? document.querySelector(`.connection [data-source="${CSS.escape(key)}"]`)?.closest(".connection")
       : null;
-    (target || $("radar-details")).scrollIntoView({ behavior: "smooth", block: "start" });
+    (target || $("radar-details")).scrollIntoView({ behavior: calmScroll(), block: "nearest" });
   }
+  if (button.id === "filters-toggle")
+    button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
+  if (button.id === "radar-more") showRadarDetails($("radar-details").hidden);
   if (button.dataset.close) $(button.dataset.close).close();
   if (button.dataset.action === "new-search") searchDialog();
   if (button.dataset.action === "setup") $("setup-dialog").showModal();
@@ -1202,6 +1259,7 @@ $("auth-form").addEventListener("submit", async (event) => {
     sessionStorage.setItem("jw-token", state.token);
     $("login-password").value = "";
     $("auth-dialog").close();
+    showSignedIn(true);
     await refresh();
   } catch (error) {
     $("auth-error").textContent = error.message;
@@ -1216,6 +1274,9 @@ $("show-login").addEventListener("click", () => authView("auth-form"));
 $("auth-dialog").addEventListener("click", (event) => {
   const button = event.target.closest("[data-auth-view]");
   if (button) authView(button.dataset.authView);
+});
+document.addEventListener("click", (event) => {
+  if (event.target.closest("[data-privacy]")) $("privacy-dialog").showModal();
 });
 $("show-forgot").addEventListener("click", () => {
   const typed = $("login-username").value.trim();
@@ -1249,8 +1310,7 @@ function openResetLink() {
   history.replaceState(null, "", location.pathname + location.search);
   $("reset-form").reset();
   $("reset-error").textContent = "";
-  authView("reset-form");
-  if (!$("auth-dialog").open) $("auth-dialog").showModal();
+  openAuth("reset-form");
 }
 window.addEventListener("hashchange", openResetLink);
 openResetLink();
@@ -1268,7 +1328,8 @@ $("reset-form").addEventListener("submit", async (event) => {
     sessionStorage.removeItem("jw-token");
     state.token = "";
     $("reset-form").reset();
-    authView("auth-form");
+    showSignedIn(false);
+    openAuth();
     toast("Password changed. Sign in with your new password.");
   } catch (error) {
     $("reset-error").textContent = error.message;
@@ -1286,6 +1347,7 @@ $("register-form").addEventListener("submit", async (event) => {
         return JSON.stringify({
           email: $("register-email").value.trim(),
           password: $("register-password").value,
+          privacy_accepted: $("register-privacy").checked,
         });
       })(),
     });
@@ -1294,8 +1356,8 @@ $("register-form").addEventListener("submit", async (event) => {
     sessionStorage.setItem("jw-token", state.token);
     $("register-form").reset();
     $("auth-dialog").close();
-    $("register-form").classList.add("hidden");
-    $("auth-form").classList.remove("hidden");
+    authView("auth-form");
+    showSignedIn(true);
     await refresh();
     openGuide(0);
   } catch (error) {
@@ -1370,11 +1432,12 @@ $("user-list").addEventListener("click", async (event) => {
 $("change-password").addEventListener("click", () =>
   $("password-dialog").showModal(),
 );
-$("theme-toggle").addEventListener("click", () => {
-  const theme = document.documentElement.dataset.theme === "light" ? "dark" : "light";
-  localStorage.setItem(themePreferenceKey, theme);
-  setTheme(theme);
-});
+for (const button of document.querySelectorAll("[data-theme-toggle]"))
+  button.addEventListener("click", () => {
+    const theme = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+    localStorage.setItem(themePreferenceKey, theme);
+    setTheme(theme);
+  });
 $("password-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
@@ -1388,8 +1451,8 @@ $("password-form").addEventListener("submit", async (event) => {
     sessionStorage.removeItem("jw-token");
     state.token = "";
     $("password-form").reset();
-    $("password-dialog").close();
-    $("auth-dialog").showModal();
+    showSignedIn(false);
+    openAuth();
     toast("Password changed. Sign in with your new password.");
   } catch (error) {
     toast(error.message, true);
@@ -1403,7 +1466,7 @@ $("logout").addEventListener("click", async () => {
     state.token = "";
     state.user = null;
     clearTrackingWorkspace();
-    $("auth-dialog").showModal();
+    showSignedIn(false);
   }
 });
 $("source-filter").addEventListener("change", changeFeed);
@@ -1442,9 +1505,10 @@ for (const [id, route, message] of [
   });
 if ("serviceWorker" in navigator)
   navigator.serviceWorker.register("/sw.js").catch(() => {});
-refresh();
+if (state.token) refresh();
+else if (knownVisitor() && !$("auth-dialog").open) openAuth();
 setInterval(() => {
-  if (!document.hidden && !$("auth-dialog").open) refresh();
+  if (state.token && !document.hidden && !$("auth-dialog").open) refresh();
 }, 5000);
 
 let applicationKey = null;
