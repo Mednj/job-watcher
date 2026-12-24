@@ -1188,7 +1188,7 @@ def test_admin_activity_page_shows_automation_use(page):
     page.locator("#activity-refresh").click()
     page.locator("#activity-rows").get_by_text("0 changes").wait_for()
     page.locator("[data-activity-user]").first.click()
-    page.get_by_text("First automation use").wait_for()
+    page.locator("#activity-detail").get_by_text("First automation use").wait_for()
     if os.getenv("UI_SHOTS"):
         page.screenshot(path=os.environ["UI_SHOTS"] + "/activity.png")
 
@@ -1500,3 +1500,71 @@ def test_submit_button_shows_progress_and_sends_once(page):
     page.wait_for_function("window.seen.has('is-done')")
     assert page.evaluate("window.seen.has('is-working')")
     assert len(sent) == 1
+
+
+def _seed_graphs(now):
+    import sqlite3
+
+    from app.checklog import CheckLog
+
+    log = CheckLog(sqlite3.connect(os.environ["UI_TEST_DB"]))
+    for minute in range(3, 180, 3):
+        refused = 60 <= minute < 100
+        log.record("hellowork", "blocked" if refused else "ok", fetched=0 if refused else 12,
+                   status_code=403 if refused else 200, new=0 if refused else 1,
+                   duration_ms=700, now=now - minute * 60)
+        log.record("jobteaser", "ok", fetched=20, new=0, duration_ms=2000, now=now - minute * 60)
+    return log
+
+
+def test_monitoring_graphs_filter_drill_down_and_refresh(page):
+    from playwright.sync_api import expect
+
+    now = time.time()
+    log = _seed_graphs(now)
+    page.locator("#monitoring-nav").click()
+    boards = page.locator("#boards [data-board]")
+    expect(boards).to_have_count(2)
+    expect(page.locator("#chart-new .viz-figure strong")).to_have_text("45")
+    expect(page.locator("#chart-refused .viz-figure strong")).to_have_text("14")
+
+    # One board: every graph and the list follow.
+    page.locator('[data-board="hellowork"] .board-name').click()
+    expect(page.locator("#monitoring-scope")).to_contain_text("HelloWork")
+    expect(page.locator("#checks-log li", has_text="JobTeaser")).to_have_count(0)
+
+    # A failed moment opens the checks behind it, by mouse and by keyboard.
+    page.locator('[data-board="hellowork"] .slot.down').first.click()
+    expect(page.locator("#log-title")).to_have_text("Checks behind this moment")
+    expect(page.locator("#checks-log .badge.warning").first).to_have_text("Blocked")
+    page.locator("#log-live").click()
+    expect(page.locator("#log-title")).to_have_text("Latest checks")
+    area = page.locator("#chart-new .viz-area")
+    area.focus()
+    page.keyboard.press("ArrowLeft")
+    expect(page.locator(".viz-tip")).to_be_visible()
+    assert "new offers" in area.get_attribute("aria-valuetext")
+    page.keyboard.press("Enter")
+    expect(page.locator("#log-title")).to_have_text("Checks behind this moment")
+    page.locator("#log-live").click()
+
+    # New checks arrive without touching anything.
+    page.locator("#monitoring-scope button").click()
+    log.record("wttj", "ok", fetched=5, new=5, duration_ms=300)
+    expect(boards).to_have_count(3, timeout=25000)
+    expect(page.locator("#chart-new .viz-figure strong")).to_have_text("50")
+
+
+def test_activity_graphs(page):
+    from playwright.sync_api import expect
+
+    page.locator("#activity-nav").click()
+    expect(page.locator("#activity-online")).to_contain_text("admin")
+    expect(page.locator("#chart-active .viz-col")).to_have_count(30)
+    page.locator('#activity-period [data-period="7"]').click()
+    expect(page.locator("#chart-active .viz-col")).to_have_count(7)
+    expect(page.locator("#activity-feed li").first).to_contain_text("Signed in")
+    page.locator("#activity-table summary").click()
+    expect(page.locator("#activity-table tbody tr")).to_have_count(7)
+    page.locator("[data-activity-user]").first.click()
+    expect(page.locator("#account-days .viz-col")).to_have_count(30)

@@ -798,8 +798,12 @@ document.addEventListener("click", async (event) => {
       refreshMonitoring();
       refreshChecks();
       refreshOncall();
+      Charts.openMonitoring();
     }
-    if (button.dataset.page === "activity") refreshActivity();
+    if (button.dataset.page === "activity") {
+      refreshActivity();
+      Charts.openActivity();
+    }
     if (button.dataset.page === "delivery") loadTelegramSettings();
     if (button.dataset.page === "performance") loadPerformance();
     if (button.dataset.page === "mcp") loadMcp();
@@ -1029,16 +1033,17 @@ $("monitoring-refresh").addEventListener("click", () => {
   refreshMonitoring();
   refreshChecks();
   refreshOncall();
+  Charts.openMonitoring();
 });
 // Check history: every request to every board, for investigating outages.
 const BIG_THREE = ["linkedin", "jobteaser", "hellowork"];
 let checksSource = null;
+let checksHours = 24;
 const pct = (value) => (value == null ? "—" : `${Math.round(value * 1000) / 10}%`);
 const secs = (value) => (value == null ? "—" : duration(value * 1000));
 async function refreshChecks() {
   try {
-    const hours = $("checks-hours").value;
-    const data = await api(`admin/source-checks?hours=${hours}`);
+    const data = await api(`admin/source-checks?hours=${checksHours}`);
     const rows = [...data.sources].sort(
       (a, b) =>
         (BIG_THREE.includes(b.source) - BIG_THREE.includes(a.source)) ||
@@ -1059,7 +1064,7 @@ async function refreshChecks() {
 }
 async function showChecks(source) {
   checksSource = source;
-  const hours = Math.max(96, Number($("checks-hours").value));
+  const hours = Math.max(96, checksHours);
   const data = await api(`admin/source-checks/${encodeURIComponent(source)}?hours=${hours}&limit=60`);
   const s = data.summary;
   const outages = s?.outages?.length
@@ -1093,7 +1098,6 @@ async function showChecks(source) {
     row.classList.toggle("selected", row.dataset.checksSource === source);
   });
 }
-$("checks-hours").addEventListener("change", refreshChecks);
 document.addEventListener("click", (event) => {
   const row = event.target.closest("[data-checks-source]");
   if (row) showChecks(row.dataset.checksSource).catch((e) => toast(e.message, true));
@@ -1181,13 +1185,6 @@ async function loadActivityUser(id) {
   try {
     const data = await api(`admin/activity/${id}`);
     const a = data.account;
-    const peak = Math.max(1, ...data.daily.map((d) => d.minutes));
-    const bars = data.daily
-      .map(
-        (d) =>
-          `<span class="activity-bar" style="height:${Math.max(d.minutes ? 8 : 2, Math.round((d.minutes / peak) * 100))}%" title="${esc(d.day)}: ${d.minutes} active min, ${d.logins} sign-ins, ${d.opened} opened, ${d.applied} applied"></span>`,
-      )
-      .join("");
     const searches = data.searches.length
       ? data.searches
           .map(
@@ -1212,12 +1209,16 @@ async function loadActivityUser(id) {
           )
           .join("")
       : '<li class="muted">No activity recorded yet.</li>';
-    $("activity-detail").innerHTML = `<section class="activity-detail"><div class="heading-row"><div><p class="eyebrow">ACCOUNT</p><h2 translate="no">${esc(a.username)}</h2><p class="muted">Joined ${esc(date(a.created_at))} · ${a.logins_total} sign-ins · ${a.active_minutes_7d} active min in 7 days · ${a.opened_not_applied} opened, not applied · ${a.tracked_total} tracked · ${a.offers_found_30d} offers found in 30 days</p></div></div><h3>Active minutes, last 30 days</h3><div class="activity-bars" role="img" aria-label="Active minutes per day over the last 30 days">${bars}</div><div class="activity-columns"><div><h3>What they search for</h3><ul class="activity-list">${searches}</ul><h3>Offers opened</h3><ul class="activity-list">${opened}</ul></div><div><h3>Timeline</h3><ul class="activity-list timeline">${events}</ul></div></div></section>`;
+    $("activity-detail").innerHTML = `<section class="activity-detail"><div class="heading-row"><div><p class="eyebrow">ACCOUNT</p><h2 translate="no">${esc(a.username)}</h2><p class="muted">Joined ${esc(date(a.created_at))} · ${a.logins_total} sign-ins · ${a.active_minutes_7d} active min in 7 days · ${a.opened_not_applied} opened, not applied · ${a.tracked_total} tracked · ${a.offers_found_30d} offers found in 30 days</p></div></div><div class="viz-card" id="account-days"></div><div class="activity-columns"><div><h3>What they search for</h3><ul class="activity-list">${searches}</ul><h3>Offers opened</h3><ul class="activity-list">${opened}</ul></div><div><h3>Timeline</h3><ul class="activity-list timeline">${events}</ul></div></div></section>`;
+    Charts.accountDays($("account-days"), data.daily);
   } catch (error) {
     toast(error.message, true);
   }
 }
-$("activity-refresh").addEventListener("click", refreshActivity);
+$("activity-refresh").addEventListener("click", () => {
+  refreshActivity();
+  Charts.openActivity();
+});
 document.addEventListener("click", (event) => {
   const row = event.target.closest("[data-activity-user]");
   if (row) loadActivityUser(Number(row.dataset.activityUser));
