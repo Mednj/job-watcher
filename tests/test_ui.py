@@ -388,6 +388,7 @@ def test_account_registration_and_private_telegram_settings(page):
     page.locator("#register-email").fill("New.Person@Example.com")
     page.locator("#register-password").fill("ui-private-pass-123")
     page.locator("#register-confirm").fill("ui-private-pass-124")
+    page.locator("#register-privacy").check()
     page.get_by_role("button", name="Create account", exact=True).click()
     page.get_by_text("The two passwords don’t match.", exact=True).wait_for()
     page.locator("#register-confirm").fill("ui-private-pass-123")
@@ -1356,7 +1357,8 @@ def test_reset_link_sets_a_new_password(page, ui_server):
 
     page.request.post(
         ui_server + "/api/auth/register",
-        data={"email": "forgot@example.com", "password": "forgotten-pass-1"},
+        data={"email": "forgot@example.com", "password": "forgotten-pass-1",
+              "privacy_accepted": True},
     )
     db = sqlite3.connect(os.environ["UI_TEST_DB"])
     with db:
@@ -1418,6 +1420,14 @@ def test_welcome_page_leads_a_new_visitor_to_an_account(visitor):
     page.locator("#register-email").fill("first@example.com")
     page.locator("#register-password").fill("a-first-password")
     page.locator("#register-confirm").fill("a-first-password")
+    # The box starts empty, and the account waits for it.
+    page.get_by_role("button", name="Create account", exact=True).click()
+    assert page.evaluate("document.querySelector('#register-privacy').validity.valueMissing")
+    page.locator("#register-form [data-privacy]").click()
+    page.get_by_role("heading", name="Privacy notice").wait_for()
+    page.locator("#privacy-dialog .dialog-actions button").click()
+    assert not page.locator("#register-privacy").is_checked()
+    page.locator("#register-privacy").check()
     page.get_by_role("button", name="Create account", exact=True).click()
     page.locator("#guide-dialog").wait_for(state="visible")
     assert page.locator("#welcome").is_hidden()
@@ -1452,6 +1462,26 @@ def test_offer_card_can_be_dragged_and_flips_without_moving(visitor):
     page.keyboard.press("Enter")
     assert card.get_attribute("aria-pressed") == "true"
     assert page.locator(".offer-back").get_attribute("aria-hidden") == "false"
+
+
+@pytest.mark.parametrize("width", [320, 390, 1440])
+def test_the_whole_alert_fits_on_the_card_in_french(visitor, width):
+    page = visitor(width, 900)
+    page.locator("#welcome [data-language-toggle]").click()
+    page.locator("#offer-card").click()
+    page.wait_for_timeout(700)
+    inside = page.evaluate(
+        """() => {
+          const back = document.querySelector('.offer-back');
+          const box = back.getBoundingClientRect();
+          return [...back.querySelectorAll('.offer-bubble, .offer-keys > span')].every((part) => {
+            const own = part.getBoundingClientRect();
+            return own.bottom <= box.bottom - 8 && own.right <= box.right - 8
+              && part.scrollWidth <= part.clientWidth;
+          });
+        }"""
+    )
+    assert inside
 
 
 def test_phone_menu_reaches_every_page_in_two_taps(page):

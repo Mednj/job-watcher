@@ -302,6 +302,7 @@ class RegisterInput(BaseModel):
         default=None, min_length=3, max_length=40, pattern=r"^[A-Za-z0-9_.-]+$"
     )
     password: str = Field(min_length=10, max_length=256)
+    privacy_accepted: bool = False
 
     @field_validator("email")
     @classmethod
@@ -317,6 +318,8 @@ class RegisterInput(BaseModel):
     def need_identity(self):
         if not self.email and not self.username:
             raise ValueError("Enter your email address")
+        if not self.privacy_accepted:
+            raise ValueError("Read the privacy notice and tick the box to create an account")
         return self
 
 

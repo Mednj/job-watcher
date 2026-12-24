@@ -1275,6 +1275,9 @@ $("auth-dialog").addEventListener("click", (event) => {
   const button = event.target.closest("[data-auth-view]");
   if (button) authView(button.dataset.authView);
 });
+document.addEventListener("click", (event) => {
+  if (event.target.closest("[data-privacy]")) $("privacy-dialog").showModal();
+});
 $("show-forgot").addEventListener("click", () => {
   const typed = $("login-username").value.trim();
   if (typed.includes("@")) $("forgot-email").value = typed;
@@ -1344,6 +1347,7 @@ $("register-form").addEventListener("submit", async (event) => {
         return JSON.stringify({
           email: $("register-email").value.trim(),
           password: $("register-password").value,
+          privacy_accepted: $("register-privacy").checked,
         });
       })(),
     });

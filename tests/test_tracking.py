@@ -94,7 +94,8 @@ def test_tracking_updates_history_conflicts_filters_and_removal(tracker):
 def test_tracking_is_private_even_for_a_shared_job(tracker):
     client, headers, store, job, _ = tracker
     other = client.post(
-        "/api/auth/register", json={"username": "other", "password": "other-test-password"}
+        "/api/auth/register",
+        json={"username": "other", "password": "other-test-password", "privacy_accepted": True},
     ).json()
     other_headers = {"Authorization": "Bearer " + other["token"]}
     url = "/api/applications/" + job.key

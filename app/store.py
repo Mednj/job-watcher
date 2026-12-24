@@ -242,6 +242,11 @@ class Store:
                 )
         if "email" not in {row[1] for row in self.db.execute("PRAGMA table_info(users)")}:
             self.db.execute("ALTER TABLE users ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+        # When the person ticked the privacy box; empty for accounts made before it existed.
+        if "privacy_accepted_at" not in {
+            row[1] for row in self.db.execute("PRAGMA table_info(users)")
+        }:
+            self.db.execute("ALTER TABLE users ADD COLUMN privacy_accepted_at REAL")
         self.db.execute(
             "CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users(email COLLATE NOCASE) "
             "WHERE email<>''"
@@ -446,11 +451,16 @@ class Store:
             )
         ]
 
-    def add_user(self, username, password, email=""):
+    def add_user(self, username, password, email="", privacy_accepted=False):
+        now = time.time()
         with self.db:
             cursor = self.db.execute(
-                "INSERT INTO users(username,password_hash,email,created_at) VALUES (?,?,?,?)",
-                (username.strip(), hash_password(password), email or "", time.time()),
+                "INSERT INTO users(username,password_hash,email,created_at,privacy_accepted_at) "
+                "VALUES (?,?,?,?,?)",
+                (
+                    username.strip(), hash_password(password), email or "", now,
+                    now if privacy_accepted else None,
+                ),
             )
         return self.user(cursor.lastrowid)
 

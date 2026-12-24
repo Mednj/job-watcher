@@ -34,7 +34,10 @@ def make_client(tmp_path, **overrides):
 @pytest.fixture
 def client(tmp_path, mails):
     with make_client(tmp_path) as client:
-        client.post("/api/auth/register", json={"email": EMAIL, "password": "first-password"})
+        client.post(
+            "/api/auth/register",
+            json={"email": EMAIL, "password": "first-password", "privacy_accepted": True},
+        )
         yield client
 
 

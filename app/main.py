@@ -395,7 +395,10 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             raise HTTPException(409, "An account already uses that email. Sign in instead.")
         try:
             # Email sign-ups use the address as their sign-in name too.
-            user = store.add_user(credentials.username or email, credentials.password, email)
+            user = store.add_user(
+                credentials.username or email, credentials.password, email,
+                privacy_accepted=credentials.privacy_accepted,
+            )
         except Exception as exc:
             if "UNIQUE constraint failed" in str(exc):
                 raise HTTPException(
