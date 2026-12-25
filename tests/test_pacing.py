@@ -265,3 +265,34 @@ async def test_refusal_slows_a_source_down_like_a_rate_limit(store, clock):
         await monitor.scan(search)
         clock[0] += 60
     assert monitor.source_status("hellowork")["gap_seconds"] == 22.5  # Speeds up again.
+
+
+async def test_restart_spreads_workday_boards_and_keeps_their_filters(store, clock, monkeypatch):
+    """After a restart every Workday board is due at once: no burst, no extra request."""
+    monkeypatch.setattr("app.monitor.WORKDAY_FACETS", facets := {})
+    expires = clock[0] + 3600
+
+    async def fetch(client, config):
+        facets[config.source] = ({"country": ["fr"]}, expires)
+        return []
+
+    before = Monitor(store, Settings(), fetcher=fetch)
+    await before.scan(add_search(store, "airbus"))
+    store.set_source_ready("sanofi", clock[0] + 9000)
+
+    facets.clear()
+    restarted = Monitor(store, Settings(), fetcher=fetch)
+    restarted.load_workday_facets()
+    restarted.stagger_workday_boards()
+    assert facets == {"airbus": ({"country": ["fr"]}, expires)}
+    boards = restarted.workday_sources()
+    ready = [store.source_ready_at(source) for source in boards]
+    # Airbus keeps its own pause, which may share one other board's slot; never a burst.
+    assert len(boards) > 5 and all(ready.count(moment) <= 2 for moment in ready)
+    assert store.source_ready_at("sanofi") == clock[0] + 9000  # Its cooldown still counts.
+    assert store.source_ready_at("hellowork") == 0  # Other sites start right away.
+
+    facets.clear()
+    clock[0] = expires + 1
+    restarted.load_workday_facets()
+    assert facets == {}

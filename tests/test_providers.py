@@ -120,3 +120,16 @@ def test_france_travail_boundary_is_forgotten_only_once(tmp_path):
     store = Store(path)
     assert store.has_seen(search["id"], "francetravail")
     store.close()
+
+
+@pytest.mark.parametrize(
+    ("subtext", "company"),
+    [
+        ("\nAtos\n&nbsp;-&nbsp;<span>67 - Strasbourg</span>", "Atos"),
+        ("\n<span>33 - Bordeaux</span>", "Not listed"),
+        ("Saint-Gobain - <span>75 - Paris</span>", "Saint-Gobain"),
+    ],
+)
+def test_france_travail_company_name(subtext, company):
+    html = PARTNER_INTERNSHIP.replace("Atos - <span>67 - Strasbourg</span>", subtext)
+    assert parse_francetravail(html)[0].company == company

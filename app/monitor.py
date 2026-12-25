@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import time
 from types import SimpleNamespace
@@ -8,6 +9,7 @@ import httpx
 from app.checklog import classify
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
+from app.employers import WORKDAY_FACETS
 from app.health import HealthReporter
 from app.models import SOURCES, SearchInput
 from app.oncall import OnCall
@@ -33,6 +35,10 @@ from app.telegram import (
 )
 
 logger = logging.getLogger(__name__)
+
+# Every Workday board is hosted by the same company, which limits them together. After a
+# restart they are all due at once, so their first checks are spread out.
+WORKDAY_START_STAGGER_SECONDS = 15
 
 
 class Monitor:
@@ -69,6 +75,8 @@ class Monitor:
         self.telegram_client = httpx.AsyncClient(timeout=self.settings.http_timeout)
         self.telegram = Telegram(self.settings, self.telegram_client)
         self.running = True
+        self.load_workday_facets()
+        self.stagger_workday_boards()
         self.source_tasks = {
             source: asyncio.create_task(self.source_loop(source)) for source in SOURCES
         }
@@ -94,6 +102,36 @@ class Monitor:
         if self.callback_client:
             await self.callback_client.aclose()
 
+    def workday_sources(self):
+        return [s for s in SOURCES if EMPLOYERS.get(s, {}).get("kind") == "workday"]
+
+    def stagger_workday_boards(self):
+        """Spread the boards' first checks; a later cooldown already in place is kept."""
+        now = time.time()
+        for index, source in enumerate(self.workday_sources()):
+            ready = now + index * WORKDAY_START_STAGGER_SECONDS
+            if self.store.source_ready_at(source) < ready:
+                self.store.set_source_ready(source, ready)
+
+    def load_workday_facets(self):
+        """Reuse the "France" filters learned before the restart.
+
+        Without them, the first check of every board needs two requests instead of one.
+        """
+        for source in self.workday_sources():
+            try:
+                facets, expires = json.loads(self.store.get_state(f"workday_facets:{source}"))
+                if isinstance(facets, dict) and time.time() < float(expires):
+                    WORKDAY_FACETS.setdefault(source, (facets, float(expires)))
+            except (ValueError, TypeError):
+                continue
+
+    def save_workday_facets(self, source):
+        if source in WORKDAY_FACETS:
+            value = json.dumps(WORKDAY_FACETS[source])
+            if self.store.get_state(f"workday_facets:{source}") != value:
+                self.store.set_state(f"workday_facets:{source}", value)
+
     async def scan(self, search):
         config = SearchInput.model_validate(search).for_source(
             search.get("source") or search["sources"][0]
@@ -110,6 +148,7 @@ class Monitor:
             has_baseline = self.store.has_seen(search["id"], config.source)
             jobs = await self.fetcher(self.client, config)
             elapsed = (time.perf_counter() - start) * 1000
+            self.save_workday_facets(config.source)
             new = self.store.record_scan(search["id"], config, jobs, elapsed)
             if config.source == "linkedin":
                 self.linkedin_strikes = 0
