@@ -66,6 +66,12 @@ def parse_wttj(payload):
     return jobs
 
 
+def company_name(node):
+    """Employer from "Atos&nbsp;-&nbsp;<span>city</span>"; some offers name none."""
+    own = "".join(node.find_all(string=True, recursive=False)) if node else ""
+    return " ".join(own.split()).strip(" -") or "Not listed"
+
+
 def parse_francetravail(html):
     soup = BeautifulSoup(html, "html.parser")
     cards = soup.select("li.result[data-id-offre]")
@@ -101,9 +107,7 @@ def parse_francetravail(html):
                 source="francetravail",
                 source_id=source_id,
                 title=title_text,
-                company="".join(employer.find_all(string=True, recursive=False)).strip(" -\n\t")
-                if employer
-                else "Not listed",
+                company=company_name(employer),
                 location=place.get_text(" ", strip=True) if place else "Not listed",
                 contract=label,
                 url=f"https://candidat.francetravail.fr/offres/recherche/detail/{source_id}",
@@ -117,7 +121,7 @@ async def fetch_extended(client, search: SearchInput, offset: int = 0):
     if search.source in EMPLOYERS:
         from app.employers import fetch_employer
 
-        return await fetch_employer(client, search)
+        return await fetch_employer(client, search, offset)
     if search.source == "quirecrute":
         from app.quirecrute import fetch_quirecrute
 

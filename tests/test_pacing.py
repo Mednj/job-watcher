@@ -209,35 +209,35 @@ def test_status_exposes_pacing_without_other_accounts_searches(tmp_path, clock):
 
 
 async def test_career_sites_slow_down_after_429_and_recover(store, clock):
-    search = add_search(store, "pwc")
+    search = add_search(store, "alstom")
     other = add_search(store, "amazon")
 
     async def rate_limited(client, config):
-        raise SourceError("PwC access restricted (HTTP 429)", 300, status_code=429)
+        raise SourceError("Alstom access restricted (HTTP 429)", 300, status_code=429)
 
     monitor = Monitor(store, Settings(linkedin_budget=180), fetcher=rate_limited)
-    # Workday boards start slower than the shared 15 s gap.
-    assert monitor.source_status("pwc")["gap_seconds"] == 30
+    # One request serves every search of a company site, so its rounds are 5 minutes apart.
+    assert monitor.source_status("pwc")["gap_seconds"] == 300
     assert monitor.source_status("amazon")["gap_seconds"] == 15
     await monitor.scan(search)
-    assert monitor.source_status("pwc")["gap_seconds"] == 60
-    assert monitor.source_status("pwc")["pacing_status"] == "cooling_down"
+    assert monitor.source_status("alstom")["gap_seconds"] == 30
+    assert monitor.source_status("alstom")["pacing_status"] == "cooling_down"
     assert monitor.source_status("amazon")["gap_seconds"] == 15
 
     async def success(client, config):
         return []
 
     monitor.fetcher = success
-    clock[0] = monitor.source_status("pwc")["next_request"]
+    clock[0] = monitor.source_status("alstom")["next_request"]
     for _ in range(8):
         await monitor.scan(search)
-        clock[0] = monitor.source_status("pwc")["next_request"]
-    assert monitor.source_status("pwc")["gap_seconds"] == 45
+        clock[0] = monitor.source_status("alstom")["next_request"]
+    assert monitor.source_status("alstom")["gap_seconds"] == 22.5
     for _ in range(40):
         await monitor.scan(search)
-        clock[0] = monitor.source_status("pwc")["next_request"]
-    assert monitor.source_status("pwc")["gap_seconds"] == 30
-    assert monitor.source_status("pwc")["pacing_status"] == "normal"
+        clock[0] = monitor.source_status("alstom")["next_request"]
+    assert monitor.source_status("alstom")["gap_seconds"] == 15
+    assert monitor.source_status("alstom")["pacing_status"] == "normal"
     await monitor.scan(other)
     # A healthy source never gets a pacing row.
     assert store.db.execute(
@@ -265,3 +265,37 @@ async def test_refusal_slows_a_source_down_like_a_rate_limit(store, clock):
         await monitor.scan(search)
         clock[0] += 60
     assert monitor.source_status("hellowork")["gap_seconds"] == 22.5  # Speeds up again.
+
+
+async def test_restart_spreads_workday_boards_and_keeps_their_filters(store, clock, monkeypatch):
+    """After a restart every Workday board is due at once: no burst, no extra request."""
+    monkeypatch.setattr("app.monitor.WORKDAY_FACETS", facets := {})
+    expires, filters = clock[0] + 3600, {"france": {"country": ["fr"]}, "intern": {}}
+
+    async def fetch(client, config):
+        facets["https://airbus/jobs"] = (filters, expires)
+        return []
+
+    search = add_search(store, "airbus")
+    before = Monitor(store, Settings(), fetcher=fetch)
+    await before.scan_board([{**search, "source": "airbus"}])
+    store.set_source_ready("sanofi", clock[0] + 9000)
+    # Filters saved by an older version, which could not read most boards, are ignored.
+    store.set_state("workday_facets:airbus", '[{}, 9e12]')
+
+    facets.clear()
+    restarted = Monitor(store, Settings(), fetcher=fetch)
+    restarted.load_workday_facets()
+    restarted.stagger_workday_boards()
+    assert facets == {"https://airbus/jobs": (filters, expires)}
+    boards = restarted.workday_sources()
+    ready = [store.source_ready_at(source) for source in boards]
+    # Airbus keeps its own pause, which may share one other board's slot; never a burst.
+    assert len(boards) > 5 and all(ready.count(moment) <= 2 for moment in ready)
+    assert store.source_ready_at("sanofi") == clock[0] + 9000  # Its cooldown still counts.
+    assert store.source_ready_at("hellowork") == 0  # Other sites start right away.
+
+    facets.clear()
+    clock[0] = expires + 1
+    restarted.load_workday_facets()
+    assert facets == {}

@@ -168,9 +168,7 @@ async def fetch_jobs(client: httpx.AsyncClient, search: SearchInput, offset: int
     if search.source not in ("linkedin", "hellowork"):
         from app.providers import fetch_extended
 
-        if search.source == "francetravail":
-            return await fetch_extended(client, search, offset)
-        return await fetch_extended(client, search)
+        return await fetch_extended(client, search, offset)
     try:
         response = await client.get(search_url(search, offset))
     except httpx.HTTPError:

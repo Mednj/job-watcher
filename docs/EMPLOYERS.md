@@ -15,13 +15,14 @@ tracking open links only on the configured HTTPS career-board hosts.
 | Public RSS | Worldline | Provider's feed window, matched locally; cached by provider |
 | Teamtailor public listing | Deezer | First visible listing window; Paris/Bordeaux locations |
 | SmartRecruiters public posting API | Ubisoft, Wavestone | First 50 keyword results, France scope |
-| Workday public search | Sanofi, Airbus, HP, PwC, Kyndryl, Stryker, Eli Lilly and Company, IQVIA, Adobe, Salesforce | First 20 keyword results; discover and apply France country facet when available |
+| Workday public search | Sanofi, Airbus, HP, PwC, Stryker, Eli Lilly and Company, IQVIA, Adobe, Salesforce | Every internship in France, newest first, read once for all internship searches and back to the last known offer (up to 5 pages). Other contracts: keyword results in France. PwC has no country filter, so its French offices are used |
 | Phenom public search state | BCG | First ranked result window, France scope |
 | Public career search JSON | Schneider Electric | First 20 keyword results, France scope |
 | SuccessFactors public search | Alstom, TechnipFMC, EY | First result page, newest first; France country filter and local country check |
 | Apple public search listing | Apple | First 20, newest first, France scope |
 | Google public search state | Google | First result page; includes French locations hidden on cards |
 | Eightfold public career search | Microsoft, SLB | First ranked result window, France scope |
+| Avature RSS feed | Kyndryl | France, early careers for internship searches; the feed holds 20 offers, oldest first |
 | Avature public listing | Siemens | First keyword result page; local France check |
 | Greenhouse public job-board API | Datadog | Published board, filtered locally |
 | Ashby public job-posting API | Back Market, Qonto | Published board, including French secondary locations |
@@ -43,7 +44,11 @@ These are public career-site readers, not contractual feed integrations. URLs
 and schemas can change. Coverage is bounded: an eligible job outside the first
 window can be missed. A successful zero count means no matching offer in that
 window, not that the employer has no openings. Unknown or ambiguous countries
-on global boards are excluded; Workday's 'N Locations' cards may be missed.
+on global boards are excluded. When Workday offers a France filter, a bare city or
+'N Locations' is accepted because the request itself was limited to France.
+
+Workday boards and Kyndryl's feed are read every 5 minutes (`SHARED_BOARD_GAP_SECONDS`):
+one request serves every internship search of every account.
 
 Title keywords, city text, exclusions and account-specific recruiter bans use
 the existing pipeline. Experience filtering is unavailable and reports an error.

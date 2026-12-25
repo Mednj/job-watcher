@@ -41,7 +41,7 @@ You get one incident bundle and answer once. You cannot run commands or ask ques
 
 How the service works and known failure modes:
 - Each source has its own worker. Requests to one source are spaced by a pacing gap \
-(15 s default, LinkedIn 20 s, Workday 30 s). HTTP 429 slows that source down and sets a \
+(15 s default, LinkedIn 20 s, Workday company sites 300 s). HTTP 429 slows it down and sets a \
 cooldown; repeated 429s mean the pace is too fast or the server IP is temporarily limited. \
 The fix is waiting or a slower gap (LINKEDIN_REQUEST_GAP_SECONDS), never a bypass.
 - HTTP 403 or 999 from LinkedIn, or a "challenge"/"captcha"/DataDome page, means the board \
