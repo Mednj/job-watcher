@@ -4,6 +4,7 @@ import pytest
 from app.models import SearchInput
 from app.providers import RESTRICTED, parse_francetravail, parse_wttj
 from app.sources import SourceError, fetch_jobs
+from app.store import Store
 
 PAYLOAD = {
     "data": [
@@ -68,3 +69,54 @@ async def test_wttj_native_contract_and_local_location():
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as client:
         assert len(await fetch_jobs(client, search)) == 1
         assert await fetch_jobs(client, search.model_copy(update={"location": "Lyon"})) == []
+
+
+PARTNER_INTERNSHIP = """<ul class="result-list">
+<li class="result" data-id-offre="9161373">
+<img alt="Origine de l'offre : APEC" src="apec80.png">
+<h2><span class="media-heading-title">Ingénieur devOps - Stage - F/H</span></h2>
+<p class="subtext">Atos - <span>67 - Strasbourg</span></p>
+<div class="media-right"><p class="contrat">CDD<span>Non renseigné</span></p></div>
+<p class="date">Publié il y a 2 jours</p></li></ul>"""
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("contract", "query", "found"),
+    [("Stage", "devops stage", 1), ("CDD", "devops", 0), ("any", "devops", 1)],
+)
+async def test_france_travail_partner_internships(contract, query, found):
+    """APEC and other partner boards label internships CDI or CDD; the title decides."""
+    seen = {}
+
+    def handler(request):
+        seen.update(request.url.params)
+        return httpx.Response(200, text=PARTNER_INTERNSHIP)
+
+    search = SearchInput(
+        name="test", sources=["francetravail"], keywords="devops", contract=contract
+    ).for_source("francetravail")
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        jobs = await fetch_jobs(client, search)
+    assert seen["motsCles"] == query
+    assert seen["tri"] == "1"
+    assert len(jobs) == found
+    assert all(job.contract == "Stage" for job in jobs)
+
+
+def test_france_travail_boundary_is_forgotten_only_once(tmp_path):
+    path = str(tmp_path / "jobs.sqlite3")
+    store = Store(path)
+    search = store.add_search(SearchInput(name="test", keywords="devops"))
+    store.db.execute("DELETE FROM app_state WHERE key='francetravail_date_order'")
+    store.mark_seen(search["id"], "francetravail", ["francetravail:1"])
+    store.mark_seen(search["id"], "linkedin", ["linkedin:1"])
+    store.close()
+    store = Store(path)
+    assert not store.has_seen(search["id"], "francetravail")
+    assert store.has_seen(search["id"], "linkedin")
+    store.mark_seen(search["id"], "francetravail", ["francetravail:2"])
+    store.close()
+    store = Store(path)
+    assert store.has_seen(search["id"], "francetravail")
+    store.close()

@@ -1,6 +1,7 @@
 """Additional public sources; access challenges are failures, never empty scans."""
 
 import asyncio
+import re
 from urllib.parse import urlencode
 
 import httpx
@@ -21,12 +22,17 @@ CONTRACTS = {
     "freelance": "Freelance",
 }
 RESTRICTED = {
-    "apec": "APEC search currently requires access approval; no verified public integration",
+    # APEC's terms forbid robots and copying its offers, and its site checks each visitor's
+    # device. It shares offers with France Travail, which is where we read them.
+    "apec": "APEC does not allow automated reading; its offers shared with "
+    "France Travail are found through that source",
     "glassdoor": "Glassdoor currently blocks public monitoring with a security check",
     "indeed": "Indeed currently blocks public monitoring with a security check",
     "jobteaser": "JobTeaser currently blocks public monitoring with a security check",
     "monster": "Monster currently blocks public monitoring with a security check",
 }
+# Partner boards on France Travail (APEC, Cadremploi...) label internships CDI or CDD.
+INTERNSHIP_TITLE = re.compile(r"(?<!\w)(?:stage|stagiaire|internship|intern|pfe)(?!\w)")
 # Integrations that cannot work today and fail by design. JobTeaser is listed in
 # RESTRICTED for public search but is monitored through its dedicated browser.
 UNAVAILABLE = tuple(source for source in RESTRICTED if source != "jobteaser")
@@ -86,6 +92,8 @@ def parse_francetravail(html):
             raise SourceError("France Travail job structure changed")
         if any(term in normalize(title_text) for term in ("alternance", "apprentissage")):
             label = "Alternance"
+        elif INTERNSHIP_TITLE.search(normalize(title_text)):
+            label = "Stage"
         date = card.select_one(".date")
         source_id = card["data-id-offre"]
         jobs.append(
@@ -139,10 +147,12 @@ async def fetch_extended(client, search: SearchInput, offset: int = 0):
             "motsCles": keyword,
             "offresPartenaires": "true",
             "range": f"{offset}-{offset + FRANCE_TRAVAIL_PAGE - 1}",
-            "tri": "0",
+            # 1 = newest first. 0 is relevance, which hides new offers and nearly
+            # every partner board's (APEC included) behind France Travail's own.
+            "tri": "1",
         }
-        if search.contract == "Alternance":
-            params["motsCles"] += " alternance"
+        if search.contract in ("Alternance", "Stage"):
+            params["motsCles"] += f" {search.contract.lower()}"
         url = "https://candidat.francetravail.fr/offres/recherche?" + urlencode(params)
     try:
         response = await client.get(url)

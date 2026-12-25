@@ -318,6 +318,13 @@ class Store:
             "WHERE detected_at=0 OR last_seen=0"
         )
         self.db.commit()
+        # France Travail results were once read by relevance: those listings are not a
+        # catch-up boundary for the date-ordered query, so forget them once. The next scan
+        # then reads one page instead of alerting on several pages of older offers.
+        if self.get_state("francetravail_date_order") is None:
+            with self.db:
+                self.db.execute("DELETE FROM search_seen WHERE source='francetravail'")
+            self.set_state("francetravail_date_order", 1)
         # Upgrade existing single-platform searches without losing health or job history.
         with self.db:
             for row in self.db.execute("SELECT * FROM searches").fetchall():

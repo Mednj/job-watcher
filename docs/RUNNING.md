@@ -322,7 +322,12 @@ functioning adapters. APEC and Indeed returned HTTP 403 from the deployed server
 during read-only checks; the exact denial reason was not provided. Selecting a
 placeholder reports an integration-unavailable error with backoff, not a
 successful empty search. An approved feed or another authorized integration is
-needed. No CAPTCHA bypass is implemented. JobTeaser has a separate experimental
+needed. No CAPTCHA bypass is implemented. APEC's terms of use (section 7, read
+2026-12-25) forbid browsing with a robot and capturing its job offers, and the site
+runs a device check first, so APEC is not read directly even though an ordinary
+browser can open it. APEC shares offers with France Travail: the France Travail
+source reads them there, newest first, and treats a listing whose title says
+"stage" as an internship because partner boards label it CDI or CDD. JobTeaser has a separate experimental
 browser adapter described below.
 
 ### Track applications
