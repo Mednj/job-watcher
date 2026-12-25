@@ -184,12 +184,12 @@ treated as a successful search with zero results.
 | LinkedIn | Available | Public guest results. Searches that share location, contract and experience use one merged, paced query; a short recent window is read to its last page. |
 | HelloWork | Available | Public search results; currently reads the newest result page. |
 | Welcome to the Jungle | Available | Public search endpoint; returns a limited ranked result window. |
-| France Travail | Available | Public search; currently reads up to 20 results per check. |
+| France Travail | Available | Public search, newest first; reads up to 20 results per check. Includes partner boards such as APEC and Cadremploi. |
 | Career Polytech | Available | Public offers, France and native contract filters; first 12 results per check. |
 | QuiRecrute | Available with permission | Public French offers; native contract filters and first 20 ranked results per check. |
 | Company career sites | Public board adapters; access varies | 28 individually selectable employers in a collapsed list. Workday and Microsoft may return access restrictions; see [employer coverage](docs/EMPLOYERS.md). |
 | JobTeaser | Experimental browser adapter | Uses the dedicated Chromium profile in Compose; scans up to five pages by default. Challenges must be handled manually. |
-| APEC, Indeed, Glassdoor, Monster | Unavailable placeholders | No approved search feed is configured. Current direct access tests were denied or challenged; selecting these sources reports an availability error. |
+| APEC, Indeed, Glassdoor, Monster | Unavailable placeholders | APEC forbids robots, so its offers are read through France Travail instead. No approved search feed is configured. Current direct access tests were denied or challenged; selecting these sources reports an availability error. |
 
 The working adapters can still miss jobs because source results are limited,
 search indexing can lag, and site layouts or access policies can change. See
