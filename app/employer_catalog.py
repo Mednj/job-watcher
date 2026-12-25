@@ -71,13 +71,21 @@ EMPLOYERS = {
         "name": "PwC",
         "kind": "workday",
         "url": "https://pwc.wd3.myworkdayjobs.com/wday/cxs/pwc/Global_Experienced_Careers/jobs",
+        # Internships are published on a separate board.
+        "stage_url": "https://pwc.wd3.myworkdayjobs.com/wday/cxs/pwc/Global_Campus_Careers/jobs",
         "host": "pwc.wd3.myworkdayjobs.com",
+        # PwC's boards have no country filter, only offices.
+        "french_offices": (
+            "bordeaux", "grenoble", "lille", "lyon", "marseille", "montpellier", "nantes",
+            "neuilly-sur-seine", "nice", "paris", "rennes", "rouen", "strasbourg", "toulouse",
+        ),
     },
     "kyndryl": {
         "name": "Kyndryl",
-        "kind": "workday",
-        "url": "https://kyndryl.wd5.myworkdayjobs.com/wday/cxs/kyndryl/KyndrylProfessionalCareers/jobs",
-        "host": "kyndryl.wd5.myworkdayjobs.com",
+        # Kyndryl left Workday on 2026-12-09. This is the RSS feed its search page offers.
+        "kind": "avature_rss",
+        "url": "https://kyndryl.avature.net/fr_FR/careersmarketplace/SearchJobs/",
+        "host": "kyndryl.avature.net",
     },
     "microsoft": {
         "name": "Microsoft",

@@ -18,7 +18,10 @@ class Settings:
     source_gap: float = 15
     # Slower floors for sources that answer HTTP 429 at the default pace.
     linkedin_gap: float = 20
-    workday_gap: float = 30
+    # One request now serves every internship search of a company site, so a round every
+    # 5 minutes is as fresh as before with about ten times fewer requests.
+    shared_board_gap: float = 300
+    shared_board_page_gap: float = 10
     # LinkedIn feed: shortest look-back window, how often a 24 h sweep runs and how
     # many pages it reads, and the hourly request budget (spread evenly).
     linkedin_window: int = 300
@@ -86,7 +89,7 @@ class Settings:
             public_origin=os.getenv("APP_PUBLIC_ORIGIN", "").strip(),
             source_gap=max(15, float(os.getenv("SOURCE_REQUEST_GAP_SECONDS", "15"))),
             linkedin_gap=max(15, float(os.getenv("LINKEDIN_REQUEST_GAP_SECONDS", "20"))),
-            workday_gap=max(15, float(os.getenv("WORKDAY_REQUEST_GAP_SECONDS", "30"))),
+            shared_board_gap=max(60, float(os.getenv("SHARED_BOARD_GAP_SECONDS", "300"))),
             linkedin_window=max(120, min(3600, int(os.getenv("LINKEDIN_WINDOW_SECONDS", "300")))),
             linkedin_sweep=max(600, int(os.getenv("LINKEDIN_SWEEP_SECONDS", "7200"))),
             linkedin_sweep_pages=max(1, min(10, int(os.getenv("LINKEDIN_SWEEP_PAGES", "3")))),

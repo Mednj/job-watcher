@@ -82,12 +82,7 @@ def source_issues(store, monitor, user_id, now, threshold, started_at):
         # source legitimately queues searches, so allow two full rounds of its gap.
         pacing = monitor.source_status(source)
         healthy = [row for row in rows if not row["failures"]]
-        # The LinkedIn feed serves every search with one request per round.
-        rounds = (
-            1
-            if source == "linkedin" and monitor.settings.linkedin_merge
-            else len(store.searches_for_source(source))
-        )
+        rounds = monitor.rounds(source)
         allowed = max(threshold, 2 * pacing["gap_seconds"] * rounds)
         due = [
             max(row["next_check"], pacing["next_request"], started_at) for row in healthy

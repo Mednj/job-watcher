@@ -9,7 +9,7 @@ import httpx
 from app.checklog import classify
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
-from app.employers import WORKDAY_FACETS
+from app.employers import SHARED_KINDS, WORKDAY_FACETS, employer_accepts, shares_query
 from app.health import HealthReporter
 from app.models import SOURCES, SearchInput
 from app.oncall import OnCall
@@ -114,23 +114,23 @@ class Monitor:
                 self.store.set_source_ready(source, ready)
 
     def load_workday_facets(self):
-        """Reuse the "France" filters learned before the restart.
+        """Reuse the board filters learned before the restart.
 
         Without them, the first check of every board needs two requests instead of one.
         """
-        for source in self.workday_sources():
-            try:
-                facets, expires = json.loads(self.store.get_state(f"workday_facets:{source}"))
-                if isinstance(facets, dict) and time.time() < float(expires):
-                    WORKDAY_FACETS.setdefault(source, (facets, float(expires)))
-            except (ValueError, TypeError):
-                continue
+        try:
+            for url, (filters, expires) in json.loads(
+                self.store.get_state("workday_filters") or "{}"
+            ).items():
+                if {"france", "intern"} <= set(filters) and time.time() < float(expires):
+                    WORKDAY_FACETS.setdefault(url, (filters, float(expires)))
+        except (ValueError, TypeError, AttributeError):
+            logger.warning("Ignored unreadable saved Workday filters")
 
-    def save_workday_facets(self, source):
-        if source in WORKDAY_FACETS:
-            value = json.dumps(WORKDAY_FACETS[source])
-            if self.store.get_state(f"workday_facets:{source}") != value:
-                self.store.set_state(f"workday_facets:{source}", value)
+    def save_workday_facets(self):
+        value = json.dumps(WORKDAY_FACETS)
+        if WORKDAY_FACETS and self.store.get_state("workday_filters") != value:
+            self.store.set_state("workday_filters", value)
 
     async def scan(self, search):
         config = SearchInput.model_validate(search).for_source(
@@ -148,7 +148,6 @@ class Monitor:
             has_baseline = self.store.has_seen(search["id"], config.source)
             jobs = await self.fetcher(self.client, config)
             elapsed = (time.perf_counter() - start) * 1000
-            self.save_workday_facets(config.source)
             new = self.store.record_scan(search["id"], config, jobs, elapsed)
             if config.source == "linkedin":
                 self.linkedin_strikes = 0
@@ -243,6 +242,117 @@ class Monitor:
         ]
         group.sort(key=lambda s: (s["id"] != chosen["id"], s["next_check"], s["id"]))
         return group[: self.settings.linkedin_merge_max]
+
+    def shared_group(self, chosen):
+        """Every enabled search, from every account, that one request to a company site
+        can serve; a search it cannot serve goes alone. Empty for the other sources."""
+        source = chosen["source"]
+        if EMPLOYERS.get(source, {}).get("kind") not in SHARED_KINDS:
+            return []
+        if not shares_query(SearchInput.model_validate(chosen).for_source(source)):
+            return [chosen]
+        return [
+            s for s in self.store.searches_for_source(source)
+            if s["source"] == source and s["enabled"]
+            and shares_query(SearchInput.model_validate(s).for_source(source))
+        ]
+
+    def rounds(self, source):
+        """Requests needed to check every search of a source once."""
+        if source == "linkedin" and self.settings.linkedin_merge:
+            return 1
+        searches = self.store.searches_for_source(source)
+        shared = sum(
+            shares_query(SearchInput.model_validate(s).for_source(source)) for s in searches
+        )
+        return len(searches) - max(0, shared - 1)
+
+    async def scan_board(self, members):
+        """One read of a company site for all `members`, each keeping its own matches.
+
+        Newest offers come first, so reading stops at the first page every search already
+        knows: page 1 in normal times, further back after an outage or for a new search.
+        """
+        source = members[0]["source"]
+        configs = [SearchInput.model_validate(m).for_source(source) for m in members]
+        ids = [m["id"] for m in members]
+        note = f"shared {ids}"
+        start = page_start = time.perf_counter()
+        pages, candidates, raw_keys, complete, failure = 0, {}, [], False, None
+        try:
+            offset = 0
+            while pages < self.settings.max_pages:
+                if pages:
+                    await self.sleep(self.settings.shared_board_page_gap)
+                page_start = time.perf_counter()
+                # Like every fetcher call, page 1 is asked for without an offset.
+                page = await self.fetcher(self.client, configs[0], *([offset] if offset else []))
+                pages += 1
+                keys = list(getattr(page, "raw_keys", ()))
+                candidates.update({j.key: j for j in getattr(page, "candidates", page)})
+                self.store.checks.record(
+                    source, "ok", page=pages, fetched=len(getattr(page, "candidates", page)),
+                    duration_ms=(time.perf_counter() - page_start) * 1000, error=note,
+                )
+                if (
+                    not getattr(page, "has_more", False)
+                    or set(keys) <= set(raw_keys)  # Past the end, a board repeats page 1.
+                    or all(self.store.seen_any(i, source, keys) for i in ids)
+                ):
+                    raw_keys += keys
+                    break
+                raw_keys += keys
+                offset = page.next_offset
+            complete = True
+        except SourceError as exc:
+            failure = exc
+            self.store.checks.record(
+                source, classify(exc.status_code, str(exc)), page=pages + 1,
+                status_code=exc.status_code, error=f"{exc} ({note})",
+                duration_ms=(time.perf_counter() - page_start) * 1000,
+            )
+        except Exception as exc:
+            logger.error("Unexpected error on a company site; source=%s", source)
+            failure = SourceError("Unexpected source error; inspect the service")
+            self.store.checks.record(
+                source, "error", error=f"Unexpected {type(exc).__name__} ({note})",
+                duration_ms=(time.perf_counter() - page_start) * 1000,
+            )
+        self.save_workday_facets()
+        found = 0
+        if pages:  # Offers read before a failure on a later page still count.
+            elapsed = (time.perf_counter() - start) * 1000
+            for member, config in zip(members, configs):
+                matched = [job for job in candidates.values() if employer_accepts(job, config)]
+                found += self.store.record_scan(member["id"], config, matched, elapsed)
+                if complete:  # Otherwise the next round reads the missing pages again.
+                    self.store.mark_seen(member["id"], source, raw_keys)
+        if found:
+            self.wake_delivery.set()
+        if failure:
+            delay = max(failure.retry_after or 0, self.min_gap(source))
+            if not pages:
+                for member in members:
+                    delay = max(delay, self.store.record_failure(
+                        member["id"], str(failure), failure.retry_after, source
+                    ))
+            if failure.retry_after:
+                self.restrict_source(source, failure, delay)
+            if failure.status_code != 429:
+                self.reset_recovery(source)
+        else:
+            minimum = self.min_gap(source)
+            pacing = self.store.source_pacing(source, minimum)
+            if pacing["cooldown_until"] <= time.time() and pacing["gap_seconds"] > minimum:
+                gap, successes = recovered(pacing["gap_seconds"], pacing["successes"], minimum)
+                self.store.save_source_pacing(source, gap, successes, 0)
+        self.store.set_source_ready(
+            source,
+            max(
+                self.store.source_ready_at(source),
+                time.time() + self.source_status(source)["gap_seconds"],
+            ),
+        )
 
     async def report_sweep_misses(self, keys, window_seconds):
         """The 24 h sweep found offers the short windows never returned: log it."""
@@ -451,8 +561,8 @@ class Monitor:
                 self.settings.linkedin_gap,
                 3600 / self.settings.linkedin_budget,
             )
-        if EMPLOYERS.get(source, {}).get("kind") == "workday":
-            return max(self.settings.source_gap, self.settings.workday_gap)
+        if EMPLOYERS.get(source, {}).get("kind") in SHARED_KINDS:
+            return max(self.settings.source_gap, self.settings.shared_board_gap)
         return self.settings.source_gap
 
     def reset_recovery(self, source):
@@ -567,8 +677,11 @@ class Monitor:
                 if candidates:
                     chosen = min(candidates, key=lambda s: (s["next_check"], s["id"]))
                     group = self.linkedin_group(chosen) if source == "linkedin" else []
+                    board_group = self.shared_group(chosen)
                     if group:
                         await self.scan_group(group)
+                    elif board_group:
+                        await self.scan_board(board_group)
                     else:
                         await self.scan(chosen)
             except Exception:

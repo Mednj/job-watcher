@@ -74,6 +74,13 @@ def fixture(source, title="Stage Cloud", place="Paris, France"):
                 }
             ],
         }
+    if kind == "avature_rss":
+        return (
+            f"<rss><channel><title>jobs</title><item><title>{title}</title>"
+            f"<description>France - R-1</description>"
+            f"<link>https://{host}/careersmarketplace/JobDetail/France/123</link></item>"
+            "</channel></rss>"
+        )
     if kind == "eightfold":
         return {
             "status": 200,
@@ -132,7 +139,8 @@ async def test_each_employer_dispatches_to_its_own_board_and_keeps_stage_matches
 
     def handle(request):
         calls.append(request)
-        assert str(request.url).startswith(EMPLOYERS[source]["url"])
+        board = EMPLOYERS[source]
+        assert str(request.url).startswith(board.get("stage_url", board["url"]))
         return response(source, fixture(source))
 
     async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as client:

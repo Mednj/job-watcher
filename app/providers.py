@@ -121,7 +121,7 @@ async def fetch_extended(client, search: SearchInput, offset: int = 0):
     if search.source in EMPLOYERS:
         from app.employers import fetch_employer
 
-        return await fetch_employer(client, search)
+        return await fetch_employer(client, search, offset)
     if search.source == "quirecrute":
         from app.quirecrute import fetch_quirecrute
 

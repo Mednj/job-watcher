@@ -13,14 +13,74 @@ import httpx
 from bs4 import BeautifulSoup
 
 from app.employer_catalog import EMPLOYERS
+from app.locations import is_french_location
 from app.models import Job, normalize
-from app.sources import SourceError, restriction_delay
+from app.sources import PageJobs, SourceError, restriction_delay
 
 LIMIT = 50
-# Workday's France facet id per board. Looking it up costs a second request on every
-# scan, which doubled the load that made Workday boards answer HTTP 429.
+# Workday's filter ids per board: {board url: (filters, expiry)}, see workday_filters().
+# Looking them up costs a second request on every scan, which doubled the load that made
+# Workday boards answer HTTP 429.
 WORKDAY_FACETS = {}
 WORKDAY_FACET_TTL = 6 * 3600
+# A board with no French offer today has no France filter: look again soon.
+WORKDAY_NO_FRANCE_TTL = 1800
+WORKDAY_PAGE = 20
+# Boards whose internships are all read with one query, then matched to each search here.
+SHARED_KINDS = ("workday", "avature_rss")
+# Kyndryl's own filter ids: country = France, career level = early career.
+AVATURE_FRANCE = {"12093": "[38193]", "12093_format": "5063", "listFilterMode": "1"}
+AVATURE_EARLY_CAREER = {"12716": "[141954]", "12716_format": "5063"}
+INTERN_TYPE = re.compile(r"\b(intern|internship|stage|stagiaire|trainee|student)s?\b")
+
+
+def shares_query(search):
+    """Whether this search reads the same internship list as others on its board."""
+    return (
+        EMPLOYERS.get(search.source, {}).get("kind") in SHARED_KINDS
+        and search.contract == "Stage"
+        and search.experience == "any"
+    )
+
+
+def employer_accepts(job, search):
+    """Whether a listing from an employer's board belongs to this search."""
+    place = normalize(search.location)
+    return bool(job.match_tier(search)) and (
+        place in ("france", "any", "") or place in normalize(job.location)
+    )
+
+
+def workday_filters(payload, board):
+    """France and internship filters offered by a Workday board.
+
+    Boards nest and name them differently: Airbus keeps "Country" inside a location
+    group, IQVIA calls it "Location Country" and PwC only lists its offices.
+    """
+    groups, found = list(rows(payload, "facets")) if "facets" in payload else [], {}
+    offices = board.get("french_offices", ())
+    while groups:
+        group = groups.pop()
+        parameter = group.get("facetParameter") or ""
+        values = [v for v in group.get("values") or [] if isinstance(v, dict)]
+        groups += [v for v in values if v.get("values")]
+        name = normalize(f"{parameter} {group.get('descriptor') or ''}")
+        for value in values:
+            label = normalize(value.get("descriptor") or "")
+            if not value.get("id"):
+                continue
+            if label == "france" and ("country" in name or "pays" in name):
+                found["france"] = {parameter: [value["id"]]}
+            elif parameter == "locations" and any(
+                label == office or label.startswith(office + " -") for office in offices
+            ):
+                found.setdefault("offices", {}).setdefault(parameter, []).append(value["id"])
+            elif parameter == "workerSubType" and INTERN_TYPE.search(label):
+                found.setdefault("intern", {}).setdefault(parameter, []).append(value["id"])
+    return {
+        "france": found.get("france") or found.get("offices") or {},
+        "intern": found.get("intern", {}),
+    }
 
 
 def contract_label(title, label=""):
@@ -100,7 +160,12 @@ def rows(payload, key):
     return payload[key]
 
 
-def parse_json_board(source, payload):
+def parse_json_board(source, payload, *, site=None, scoped=False, label=""):
+    """Offers in France on a board's JSON page.
+
+    `site`, `scoped` and `label` describe a Workday request: the board's site name, whether
+    it was limited to France, and the contract its job type filter stands for.
+    """
     board = EMPLOYERS[source]
     kind, result = board["kind"], []
     if not isinstance(payload, dict):
@@ -202,18 +267,23 @@ def parse_json_board(source, payload):
                 published=row.get("posted_date", ""),
             )
         elif kind == "workday":
-            # Results can include ambiguous 'N Locations'; never guess their country.
+            # Places are often a bare city or 'N Locations': only a request limited to
+            # France says where they are. Without it, never guess their country.
             path = row.get("externalPath", "")
+            if not path and not row.get("title"):
+                continue  # Workday sometimes lists a posting it no longer describes.
             if not isinstance(path, str) or not path.startswith("/job/"):
                 raise SourceError("Employer job path changed")
-            site = board["url"].split("/")[-2]
+            site = site or board["url"].split("/")[-2]
             job = make_job(
                 source,
                 path.rsplit("/", 1)[-1],
                 row.get("title"),
-                row.get("locationsText"),
+                row.get("locationsText") or ("France" if scoped else None),
                 f"https://{board['host']}/en-US/{site}{path}",
+                label=label,
                 published=row.get("postedOn", "").removeprefix("Posted "),
+                scoped=scoped,
             )
         elif kind == "eightfold":
             identity = row.get("id")
@@ -368,13 +438,95 @@ def parse_rss(source, xml):
     return result
 
 
-async def fetch_employer(client, search):
+def parse_avature_rss(source, xml):
+    """A feed already limited to France; some of its items leave the place out."""
+    root = ET.fromstring(xml)
+    if root.tag != "rss" or root.find("channel/title") is None:
+        raise SourceError("Employer returned an invalid feed")
+    result = []
+    for item in root.findall("channel/item"):
+        url = item.findtext("link", "")
+        identity = re.search(r"/(\d+)/?$", urlsplit(url).path)
+        if not identity:
+            raise SourceError("Employer feed structure changed")
+        place = item.findtext("description", "").rpartition(" - ")[0].strip()
+        if not is_french_location(place):
+            # An unknown filter id returns every country instead of an error.
+            raise SourceError("Employer feed is no longer limited to France")
+        result.append(make_job(
+            source, identity[1], item.findtext("title", ""), place or "France", url,
+            published=item.findtext("pubDate", ""), scoped=True,
+        ))
+    return result
+
+
+async def fetch_workday(client, search, offset=0):
+    """One page of a Workday board, newest first.
+
+    Internship searches all send the same request (every internship in France); the caller
+    matches `candidates` to each of them. Other searches still ask for their own keyword.
+    """
+    board, stage = EMPLOYERS[search.source], search.contract == "Stage"
+    if stage and board.get("stage_url"):
+        board = {**board, "url": board["stage_url"]}
+    keyword = "" if stage or normalize(search.keywords) == "it" else search.keywords
+    body = {"appliedFacets": {}, "limit": WORKDAY_PAGE, "offset": offset, "searchText": keyword}
+    payload = None
+    try:
+        cached = WORKDAY_FACETS.get(board["url"])
+        if not (cached and cached[1] > time.time()):
+            payload = (await request_board(client, board, {}, {**body, "offset": 0})).json()
+            rows(payload, "jobPostings")
+            filters = workday_filters(payload, board)
+            ttl = WORKDAY_FACET_TTL if filters["france"] else WORKDAY_NO_FRANCE_TTL
+            cached = WORKDAY_FACETS[board["url"]] = (filters, time.time() + ttl)
+        filters = cached[0]
+        body["appliedFacets"] = {**filters["france"], **(filters["intern"] if stage else {})}
+        if payload is None or body["appliedFacets"] or offset:
+            if payload is not None:
+                await asyncio.sleep(2)
+            payload = (await request_board(client, board, {}, body)).json()
+        listed = rows(payload, "jobPostings")
+        total = payload.get("total")
+        if offset:
+            payload["total"] = len(listed)  # Only the first page carries the real count.
+        jobs = await asyncio.to_thread(
+            parse_json_board, search.source, payload,
+            site=board["url"].split("/")[-2],
+            scoped=bool(filters["france"]),
+            label="Stage" if stage and filters["intern"] else "",
+        )
+    except (ValueError, KeyError, IndexError, TypeError, AttributeError):
+        raise SourceError(
+            f"{board['name']} returned an invalid or changed search response"
+        ) from None
+    except SourceError as exc:
+        if exc.status_code in (400, 404, 422):
+            WORKDAY_FACETS.pop(board["url"], None)  # The board may have changed its filters.
+        raise
+    keys = [
+        f"{search.source}:{row['externalPath'].rsplit('/', 1)[-1]}"
+        for row in listed if row.get("externalPath")
+    ]
+    jobs = list({job.key: job for job in jobs}.values())
+    return PageJobs(
+        [job for job in jobs if employer_accepts(job, search)],
+        keys,
+        len(listed) >= WORKDAY_PAGE and (offset > 0 or total > WORKDAY_PAGE),
+        offset + len(listed),
+        jobs,
+    )
+
+
+async def fetch_employer(client, search, offset=0):
     board = EMPLOYERS[search.source]
     if search.experience != "any":
         raise SourceError(
             "Experience filtering is not supported by employer career boards yet", 3600
         )
     kind = board["kind"]
+    if kind == "workday":
+        return await fetch_workday(client, search, offset)
     # IT expands locally; do not constrain it to literal 'IT' on the provider.
     keyword = "" if normalize(search.keywords) == "it" else search.keywords
     # A priority company's own board lists every internship, not only the keyword's.
@@ -396,8 +548,6 @@ async def fetch_employer(client, search):
         }
     elif kind == "smart":
         params = {"q": keyword, "country": "fr", "limit": LIMIT, "offset": 0}
-    elif kind == "workday":
-        body = {"appliedFacets": {}, "limit": 20, "offset": 0, "searchText": keyword}
     elif kind == "eightfold":
         params = {
             "domain": "microsoft.com" if search.source == "microsoft" else "slb.com",
@@ -406,6 +556,11 @@ async def fetch_employer(client, search):
             "start": 0,
             "sort_by": "timestamp",
         }
+    elif kind == "avature_rss":
+        stage = search.contract == "Stage"
+        params = {**AVATURE_FRANCE, **(AVATURE_EARLY_CAREER if stage else {})}
+        path = f"{quote(keyword, safe='')}/feed/" if keyword and not stage else "feed/"
+        board = {**board, "url": board["url"] + path}
     elif kind == "rss":
         params = {"locale": "en_US", "keywords": keyword}
     elif kind == "jibe":
@@ -426,39 +581,11 @@ async def fetch_employer(client, search):
     elif kind == "siemens":
         # Keyword is a path component on the Avature board.
         board = {**board, "url": board["url"] + quote(keyword, safe="")}
-    cached = WORKDAY_FACETS.get(search.source) if kind == "workday" else None
-    if cached and cached[1] > time.time():
-        body["appliedFacets"] = cached[0]
     response = await request_board(client, board, params, body)
-    if kind == "workday" and not (cached and cached[1] > time.time()):
-        try:
-            data = response.json()
-            rows(data, "jobPostings")
-            for facet in data.get("facets", []):
-                if normalize(facet.get("descriptor", "")) not in ("country", "pays"):
-                    continue
-                france = next(
-                    (
-                        value
-                        for value in facet.get("values", [])
-                        if normalize(value.get("descriptor", "")) == "france"
-                    ),
-                    None,
-                )
-                if france:
-                    body["appliedFacets"] = {facet["facetParameter"]: [france["id"]]}
-                    await asyncio.sleep(2)
-                    response = await request_board(client, board, params, body)
-                break
-            # Also remembered when the board has no France facet: one request per scan.
-            WORKDAY_FACETS[search.source] = (
-                dict(body["appliedFacets"]),
-                time.time() + WORKDAY_FACET_TTL,
-            )
-        except (ValueError, KeyError, TypeError, AttributeError):
-            raise SourceError(f"{board['name']} returned invalid country filters") from None
     try:
-        if kind == "rss":
+        if kind == "avature_rss":
+            jobs = await asyncio.to_thread(parse_avature_rss, search.source, response.text)
+        elif kind == "rss":
             jobs = await asyncio.to_thread(parse_rss, search.source, response.text)
         elif kind in ("successfactors", "teamtailor", "siemens", "google", "apple", "phenom"):
             jobs = await asyncio.to_thread(parse_html_board, search.source, response.text)
@@ -469,15 +596,10 @@ async def fetch_employer(client, search):
             f"{board['name']} returned an invalid or changed search response"
         ) from None
     unique = {job.key: job for job in jobs}
-    return [
-        job
-        for job in unique.values()
-        if job.match_tier(search)
-        and (
-            normalize(search.location) in ("france", "any", "")
-            or normalize(search.location) in normalize(job.location)
-        )
-    ]
+    accepted = [job for job in unique.values() if employer_accepts(job, search)]
+    if kind not in SHARED_KINDS:
+        return accepted
+    return PageJobs(accepted, list(unique), candidates=unique.values())
 
 
 async def request_board(client, board, params, body):
@@ -499,5 +621,8 @@ async def request_board(client, board, params, body):
             status_code=response.status_code,
         )
     if response.status_code != 200:
-        raise SourceError(f"{board['name']} returned HTTP {response.status_code}")
+        raise SourceError(
+            f"{board['name']} returned HTTP {response.status_code}",
+            status_code=response.status_code,
+        )
     return response
