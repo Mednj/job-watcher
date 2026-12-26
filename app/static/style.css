@@ -1611,24 +1611,9 @@ table.performance { width: 100%; border-collapse: collapse; font-size: 13px; }
 .activity-list.timeline { max-height: 520px; overflow-y: auto; }
 @media (max-width: 800px) { .activity-columns { grid-template-columns: 1fr; } }
 
-/* Saved searches: each card is closed until its header is clicked. */
-.search-fold > summary { cursor: pointer; list-style: none; margin: -23px; padding: 23px; border-radius: inherit; }
-.search-fold > summary::-webkit-details-marker { display: none; }
-.search-fold > summary::after {
-  content: "";
-  flex: none;
-  width: 8px;
-  height: 8px;
-  margin: 0 4px;
-  border: solid var(--muted);
-  border-width: 0 2px 2px 0;
-  transform: translateY(-2px) rotate(45deg);
-  transition: transform 0.15s;
-}
-.search-fold[open] > summary::after { transform: translateY(2px) rotate(225deg); }
-@media (max-width: 800px) { .search-fold > summary { margin: -18px; padding: 18px; } }
-@media (prefers-reduced-motion: reduce) { .search-fold > summary::after { transition: none; } }
-.search-sources { margin-top: 18px; border-top: 1px solid var(--line); padding-top: 14px; }
-.search-sources h4 { margin: 0 0 12px; font-size: 13px; font-weight: 600; }
-.search-sources h4 .muted { font-weight: 400; margin-left: 6px; }
+/* Saved searches: per-search website list, collapsed by default. */
+.search-sources { margin: 0 0 4px; border-top: 1px solid var(--line); padding-top: 12px; }
+.search-sources > summary { cursor: pointer; font-size: 13px; font-weight: 600; list-style-position: inside; }
+.search-sources > summary .muted { font-weight: 400; margin-left: 6px; }
+.search-sources[open] > summary { margin-bottom: 12px; }
 .search-sources-alert { color: var(--orange); font-weight: 500; margin-left: 10px; font-size: 13px; }
