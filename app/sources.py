@@ -13,10 +13,23 @@ from app.models import Job, SearchInput, normalize
 
 
 class SourceError(Exception):
-    def __init__(self, message: str, retry_after: float | None = None, *, status_code=None):
+    def __init__(
+        self, message: str, retry_after: float | None = None, *, status_code=None, detail=""
+    ):
         super().__init__(message)
         self.retry_after = retry_after
         self.status_code = status_code
+        # Extra evidence for the admin check history, not shown on the search itself.
+        self.detail = detail
+
+
+def refusal_detail(response):
+    """Who refused a request and on what terms; cookies are counted, never shown."""
+    names = ("server", "retry-after", "cf-mitigated")
+    parts = [f"{name}: {response.headers[name][:40]}" for name in names if name in response.headers]
+    sent = response.request.headers.get("cookie", "")
+    parts.append(f"cookies sent: {len(sent.split(';')) if sent else 0}")
+    return f" [{'; '.join(parts)}]"
 
 
 class PageJobs(list):
@@ -179,6 +192,7 @@ async def fetch_jobs(client: httpx.AsyncClient, search: SearchInput, offset: int
             f"Source access restricted (HTTP {response.status_code}); monitoring will back off",
             restriction_delay(retry),
             status_code=response.status_code,
+            detail=refusal_detail(response),
         )
     if response.status_code != 200:
         if offset and response.status_code in (400, 404, 410):
