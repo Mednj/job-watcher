@@ -127,6 +127,9 @@ with further groups of eight gradually restoring the minimum. A failed request
 resets the success streak. Retry-After seconds or HTTP dates are respected; a
 missing or invalid value defaults to five minutes, and existing search backoff
 can wait longer. Manual checks and restarts cannot bypass the cooldown.
+HelloWork's anonymous visitor cookies are kept across restarts (`app/visitor_cookies.py`),
+because the site refused the first request of a client that had just lost them. The check
+history shows, for a refusal, who answered and how many cookies were sent, never their values.
 The dashboard shows cooling down, its end time, and the recovery request gap.
 Search intervals remain unchanged; pacing can delay their actual execution.
 This reduces repeated rate limiting but cannot guarantee LinkedIn access.
