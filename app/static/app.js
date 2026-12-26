@@ -546,15 +546,9 @@ function renderSearches() {
   // Rebuilding the cards now would cut off a press or a sliding switch.
   if (Motion.busy()) return Motion.whenIdle(renderSearches);
   const searches = state.status.searches;
-  // Keep expanded website lists open across the periodic re-render.
-  const openSearchSources = new Set(
-    [...$("searches").querySelectorAll("details.search-sources[open]")].map((el) => el.dataset.searchSources),
-  );
-  // Lists with a broken website open on their own, unless the user closed them.
-  const closedSearchSources = new Set(
-    [...$("searches").querySelectorAll("details.search-sources[data-auto-open]:not([open])")].map(
-      (el) => el.dataset.searchSources,
-    ),
+  // Cards start closed; the ones the user opened stay open across the periodic re-render.
+  const openSearches = new Set(
+    [...$("searches").querySelectorAll("details.search-fold[open]")].map((el) => el.dataset.searchFold),
   );
   $("searches").innerHTML = searches.length
     ? searches
@@ -569,8 +563,8 @@ function renderSearches() {
             )
             .join("");
           const attention = s.enabled ? s.source_statuses.filter((t) => t.error && !isUnavailable(t.source)).length : 0;
-          const websites = `<details class="search-sources" data-search-sources="${s.id}"${attention ? " data-auto-open" : ""}${openSearchSources.has(String(s.id)) || (attention && !closedSearchSources.has(String(s.id))) ? " open" : ""}><summary>Tracked websites <span class="muted">${trackedStatuses.length}</span>${attention ? `<span class="search-sources-alert">${attention} need${attention === 1 ? "s" : ""} attention</span>` : ""}</summary>${health}</details>`;
-          return `<article class="search-card"><div class="search-card-head">${logo(s.sources[0])}<div><h3 translate="no">${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></div><p class="search-detail"><b translate="no">${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.sources.includes("linkedin") ? " (LinkedIn: shared schedule)" : ""}${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p>${websites}<button class="switch" type="button" role="switch" aria-checked="${s.telegram_alerts}" data-search-action="telegram" data-id="${s.id}" title="${s.telegram_alerts ? "New matches are sent to Telegram" : "New matches only appear on your radar"}"><span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>Telegram alerts</button><div class="button-row"><button class="secondary" data-search-action="check" data-label="Check all websites" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-hold title="Hold to confirm" data-id="${s.id}">Remove</button></div></article>`;
+          const websites = `<section class="search-sources"><h4>Tracked websites <span class="muted">${trackedStatuses.length}</span>${attention ? `<span class="search-sources-alert">${attention} need${attention === 1 ? "s" : ""} attention</span>` : ""}</h4>${health}</section>`;
+          return `<article class="search-card"><details class="search-fold" data-search-fold="${s.id}"${openSearches.has(String(s.id)) ? " open" : ""}><summary class="search-card-head">${logo(s.sources[0])}<div><h3 translate="no">${esc(s.name)}</h3><span class="muted">${s.sources.length <= 3 ? s.sources.map(sourceName).join(" + ") : `${s.sources.length} websites · ${s.sources.filter((key) => employerCatalog[key]).length} company career sites`}</span></div><span class="badge ${!s.enabled ? "idle" : broken ? "warning" : ""}">${!s.enabled ? "Paused" : broken ? "Needs attention" : s.initialized ? "Watching" : "Starting"}</span></summary><p class="search-detail"><b translate="no">${esc(s.keywords)}</b> · ${esc(s.location)} · ${esc(s.contract === "any" ? "Any contract" : s.contract)} · Every ${s.interval_seconds}s${s.sources.includes("linkedin") ? " (LinkedIn: shared schedule)" : ""}${s.exclude_keywords.length ? `<br>Excluding: ${esc(s.exclude_keywords.join(", "))}` : ""}${s.synonyms?.length ? `<br>Also matching: ${esc(s.synonyms.join(", "))}` : ""}</p><button class="switch" type="button" role="switch" aria-checked="${s.telegram_alerts}" data-search-action="telegram" data-id="${s.id}" title="${s.telegram_alerts ? "New matches are sent to Telegram" : "New matches only appear on your radar"}"><span class="switch-track" aria-hidden="true"><span class="switch-knob"></span></span>Telegram alerts</button><div class="button-row"><button class="secondary" data-search-action="check" data-label="Check all websites" data-id="${s.id}" ${!s.enabled ? "disabled" : ""}>Check all websites</button><button class="secondary" data-search-action="toggle" data-id="${s.id}">${s.enabled ? "Pause" : "Resume"}</button><button class="text-button" data-search-action="edit" data-id="${s.id}">Edit</button><button class="text-button" data-search-action="delete" data-hold title="Hold to confirm" data-id="${s.id}">Remove</button></div>${websites}</details></article>`;
         })
         .join("")
     : empty(
