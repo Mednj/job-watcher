@@ -14,13 +14,6 @@ import pytest
 pytestmark = pytest.mark.skipif(os.getenv("RUN_UI_TESTS") != "1", reason="Opt-in browser checks")
 
 
-def _open_search(page, name):
-    """Search cards start closed; a click on the header opens one."""
-    card = page.locator("#searches .search-card").filter(has_text=name)
-    card.locator("summary").click()
-    return card
-
-
 @pytest.fixture
 def ui_server(tmp_path_factory):
     folder = tmp_path_factory.mktemp("dashboard")
@@ -108,14 +101,12 @@ def test_dashboard_create_edit_remove_search(page):
     page.get_by_role("button", name="Saved searches").click()
     page.get_by_role("heading", name="UI smoke test", exact=True).wait_for()
     page.get_by_text("Paused", exact=True).wait_for()
-    _open_search(page, "UI smoke test")
     alerts = page.get_by_role("switch", name="Telegram alerts", exact=True)
     assert alerts.get_attribute("aria-checked") == "true"
     alerts.click()
     page.get_by_text("Telegram alerts off. New matches still appear").wait_for()
     page.reload()
     page.get_by_role("button", name="Saved searches").click()
-    _open_search(page, "UI smoke test")
     page.locator('#searches [role="switch"][aria-checked="false"]').wait_for()
     page.get_by_role("button", name="Edit", exact=True).click()
     assert not page.locator("#search-linkedin").is_checked()
@@ -217,7 +208,7 @@ def test_public_source_can_be_saved_edited_and_filtered(page, source, label):
     page.locator("#search-enabled").uncheck()
     page.get_by_role("button", name="Save search", exact=True).click()
     page.get_by_role("button", name="Saved searches").click()
-    _open_search(page, f"{label} search")
+    page.get_by_role("heading", name=f"{label} search", exact=True).wait_for()
     page.get_by_role("button", name="Edit", exact=True).click()
     assert page.locator(f"#search-{source}").is_checked()
     page.get_by_role("button", name="Cancel", exact=True).click()
@@ -272,13 +263,13 @@ def test_linkedin_pacing_is_visible_without_hiding_source_errors(page):
     page.reload()
     page.locator("#health-strip").get_by_text("Cooling down", exact=True).wait_for()
     page.get_by_role("button", name="Saved searches").click()
-    _open_search(page, "Pacing test")
+    page.locator("#searches details.search-sources summary").click()
     page.locator("#searches").get_by_text("Source access restricted (HTTP 429)").wait_for()
     assert "Requests resume at least 60s apart" in page.locator("#searches").inner_text()
     cooling[0] = False
     page.reload()
     page.get_by_role("button", name="Saved searches").click()
-    _open_search(page, "Pacing test")
+    page.locator("#searches details.search-sources summary").click()
     page.locator("#searches").get_by_text(
         "Recovering after rate limiting · requests at least 60s apart."
     ).wait_for()
@@ -625,7 +616,7 @@ def test_employer_picker_is_collapsible_searchable_and_preserves_saved_choices_o
     page.locator("#save-search").click()
     expect(page.locator("#search-dialog")).not_to_be_visible()
     page.locator('[data-page="searches"]').click()
-    card = _open_search(page, "Selected employers")
+    card = page.locator(".search-card").filter(has_text="Selected employers")
     card.get_by_role("button", name="Edit", exact=True).click()
     expect(page.locator("#employer-selected-count")).to_have_text("2 selected")
     expect(picker).not_to_have_attribute("open", "")
@@ -697,9 +688,10 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
     page.get_by_role("button", name="Saved searches").click()
     card = page.locator("#searches .search-card")
     assert card.locator(".badge").first.inner_text() == "Watching"
-    assert not card.locator(".search-sources").is_visible()
-    card.locator("summary").click()
-    assert "Tracked websites 2" in card.locator(".search-sources h4").inner_text()
+    # Only placeholder sources here, so the website list stays folded until asked for.
+    assert card.locator("details.search-sources").get_attribute("open") is None
+    assert "Tracked websites 2" in card.locator("summary").inner_text()
+    card.locator("details.search-sources summary").click()
     assert "Not available" not in card.inner_text()
     assert "requires access approval" not in card.inner_text()
     page.set_viewport_size({"width": 390, "height": 844})
@@ -940,42 +932,61 @@ def test_employer_select_all_checks_every_company_and_respects_the_filter(page):
     expect(page.locator("#search-schneider")).to_be_checked()
 
 
-def test_search_cards_start_closed_and_ban_form_is_spaced(page):
+def test_website_list_stays_closed_when_a_website_needs_attention(page):
     from playwright.sync_api import expect
 
     def status(route):
         data = route.fetch().json()
-        source = {"source": "hellowork", "initialized": True, "last_success": 1, "last_count": 3,
-                  "last_new": 0, "last_duration_ms": 300, "next_check": 1, "error": "HTTP 403"}
         data["searches"] = [{
-            "id": i, "name": name, "sources": ["hellowork"], "keywords": "cloud",
+            "id": 1, "name": "Broken", "sources": ["hellowork"], "keywords": "cloud",
             "location": "France", "contract": "any", "interval_seconds": 60,
-            "exclude_keywords": [], "enabled": True, "initialized": True, "error": error,
-            "telegram_alerts": True, "source_statuses": [{**source, "error": error}],
-        } for i, name, error in ((1, "Working", None), (2, "Broken", "HTTP 403"))]
+            "exclude_keywords": [], "enabled": True, "initialized": True, "error": "HTTP 403",
+            "telegram_alerts": True, "source_statuses": [{
+                "source": "hellowork", "initialized": True, "last_success": 1, "last_count": 3,
+                "last_new": 0, "last_duration_ms": 300, "next_check": 1, "error": "HTTP 403",
+            }],
+        }]
         route.fulfill(json=data)
 
     page.route("**/api/status", status)
     page.reload()
     page.locator('[data-page="searches"]').click()
-    folds = page.locator("#searches details.search-fold")
-    expect(folds).to_have_count(2)
-    # A website that needs attention shows on the closed card, without opening it.
-    expect(page.locator("#searches details[open]")).to_have_count(0)
-    broken = page.locator(".search-card").filter(has_text="Broken")
-    expect(broken.locator(".badge")).to_have_text("Needs attention")
-    expect(broken.locator(".search-health")).to_be_hidden()
-    expect(broken.get_by_role("button", name="Edit", exact=True)).to_be_hidden()
-    # One click shows the websites, and only for that search.
-    _open_search(page, "Broken")
-    expect(broken.locator(".search-health")).to_be_visible()
-    expect(page.locator("#searches details[open]")).to_have_count(1)
-    # Open and closed cards both survive the refresh cycle.
+    card = page.locator("#searches .search-card")
+    sites = card.locator("details.search-sources")
+    # The card is fully visible; only its website list is closed.
+    expect(card.locator(".search-detail")).to_be_visible()
+    expect(card.get_by_role("button", name="Edit", exact=True)).to_be_visible()
+    expect(card.locator(".search-health")).to_be_hidden()
+    expect(sites.locator("summary")).to_contain_text("1 needs attention")
+    sites.locator("summary").click()
+    expect(card.locator(".search-health")).to_be_visible()
     page.evaluate("renderSearches()")
-    expect(broken.locator("details")).to_have_attribute("open", "")
-    _open_search(page, "Broken")
+    expect(sites).to_have_attribute("open", "")
+    sites.locator("summary").click()
     page.evaluate("renderSearches()")
-    expect(page.locator("#searches details[open]")).to_have_count(0)
+    expect(card.locator(".search-health")).to_be_hidden()
+
+
+def test_search_websites_are_collapsed_and_ban_form_is_spaced(page):
+    from playwright.sync_api import expect
+
+    page.get_by_role("button", name="＋ New search", exact=True).first.click()
+    page.locator("#search-name").fill("Collapsed sites")
+    page.locator("#search-keywords").fill("cloud")
+    page.locator("#search-enabled").uncheck()
+    page.locator("#save-search").click()
+    expect(page.locator("#search-dialog")).not_to_be_visible()
+    page.locator('[data-page="searches"]').click()
+    card = page.locator(".search-card").filter(has_text="Collapsed sites")
+    sites = card.locator("details.search-sources")
+    expect(sites).not_to_have_attribute("open", "")
+    expect(card.locator(".search-health").first).to_be_hidden()
+    sites.locator("summary").click()
+    expect(card.locator(".search-health").first).to_be_visible()
+    # Stays open when the dashboard re-renders on its refresh cycle.
+    page.evaluate("renderSearches()")
+    card = page.locator(".search-card").filter(has_text="Collapsed sites")
+    expect(card.locator("details.search-sources")).to_have_attribute("open", "")
 
     page.locator('[data-page="bans"]').click()
     page.locator("#ban-name").fill("Acme")
@@ -1227,7 +1238,7 @@ def _add_search(page, name="Motion search"):
     page.get_by_role("button", name="Save search", exact=True).click()
     page.locator("#search-dialog").wait_for(state="hidden")
     page.get_by_role("button", name="Saved searches").click()
-    _open_search(page, name)
+    page.get_by_role("heading", name=name, exact=True).wait_for()
 
 
 def test_removing_a_search_needs_a_full_hold(page):
