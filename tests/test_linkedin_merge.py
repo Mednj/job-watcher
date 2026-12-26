@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import pytest
@@ -252,3 +253,37 @@ async def test_sweep_reports_offers_the_feed_missed(store, clock):
     await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
     assert [e["kind"] for e in events] == ["linkedin_sweep_missed"]
     assert events[0]["data"]["keys"] == ["linkedin:2"]
+
+
+@pytest.mark.parametrize("cooldown", [0, 1200])
+async def test_a_check_cut_short_by_a_restart_keeps_its_turn(store, clock, cooldown):
+    add(store, "java")
+    calls = []
+
+    async def hanging(client, config, offset=0):
+        calls.append("cut")
+        await asyncio.Event().wait()
+
+    async def answering(client, config, offset=0):
+        calls.append("done")
+        return PageJobs([job(1, "Développeur Java")], ["linkedin:1"])
+
+    before = Monitor(store, Settings(), hanging)
+    before.tasks = [asyncio.create_task(before.source_loop("linkedin"))]
+    while not calls:
+        await asyncio.sleep(0)
+    if cooldown:
+        store.save_source_pacing("linkedin", 3600, 0, clock[0] + cooldown)
+    await before.stop()
+
+    # Due again shortly, not after the whole 30 minute gap; a cooldown still counts.
+    after = Monitor(store, Settings(), answering)
+    due = after.source_status("linkedin")["next_request"]
+    assert due == clock[0] + (cooldown or Settings().source_gap)
+    clock[0] = due
+    after.tasks = [asyncio.create_task(after.source_loop("linkedin"))]
+    for _ in range(100):
+        await asyncio.sleep(0)
+    await after.stop()
+    assert calls == ["cut", "done"]
+    assert store.source_ready_at("linkedin") > clock[0] + 1000

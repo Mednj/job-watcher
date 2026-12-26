@@ -424,6 +424,7 @@ class Monitor:
         note = f"{'sweep' if sweep else 'feed'} {window_seconds}s {ids}"
         start = time.perf_counter()
         pages, complete = [], False
+        next_gap = None
         try:
             page = await self.fetcher(self.client, feed)
             pages.append(page)
@@ -527,14 +528,18 @@ class Monitor:
                 self.store.record_failure(
                     member["id"], "Unexpected source error; inspect the service", source="linkedin"
                 )
+        except asyncio.CancelledError:
+            # A restart cut this check short and nothing was saved: waiting the whole
+            # 30 minute gap would lose it, so it is asked for again soon after start-up.
+            next_gap = self.settings.source_gap
+            raise
         finally:
             LINKEDIN_WINDOW.reset(token)
+            if next_gap is None:
+                next_gap = self.source_status("linkedin")["gap_seconds"]
             self.store.set_source_ready(
                 "linkedin",
-                max(
-                    self.store.source_ready_at("linkedin"),
-                    time.time() + self.source_status("linkedin")["gap_seconds"],
-                ),
+                max(self.store.source_ready_at("linkedin"), time.time() + next_gap),
             )
 
     def linkedin_window(self, search):
