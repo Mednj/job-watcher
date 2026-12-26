@@ -33,6 +33,7 @@ from app.telegram import (
     format_message,
     parse_callback,
 )
+from app.visitor_cookies import load_cookies, save_cookies
 
 logger = logging.getLogger(__name__)
 
@@ -72,6 +73,7 @@ class Monitor:
                 "Accept-Language": "fr-FR,fr;q=0.9,en;q=0.8",
             },
         )
+        load_cookies(self.store, self.client)
         self.telegram_client = httpx.AsyncClient(timeout=self.settings.http_timeout)
         self.telegram = Telegram(self.settings, self.telegram_client)
         self.running = True
@@ -149,6 +151,7 @@ class Monitor:
             jobs = await self.fetcher(self.client, config)
             elapsed = (time.perf_counter() - start) * 1000
             new = self.store.record_scan(search["id"], config, jobs, elapsed)
+            save_cookies(self.store, config.source, self.client)
             if config.source == "linkedin":
                 self.linkedin_strikes = 0
             self.store.checks.record(
@@ -173,7 +176,7 @@ class Monitor:
         except SourceError as exc:
             self.store.checks.record(
                 config.source, classify(exc.status_code, str(exc)), search_id=search["id"],
-                status_code=exc.status_code, error=str(exc),
+                status_code=exc.status_code, error=f"{exc}{exc.detail}",
                 duration_ms=(time.perf_counter() - start) * 1000,
             )
             current = self.store.search(search["id"])
