@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
-from app import activity, insights, mailer
+from app import activity, diagnosis, insights, mailer
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
 from app.health import source_issues
@@ -25,6 +25,7 @@ from app.models import (
     SOURCES,
     ApplicationStatus,
     ApplicationUpdate,
+    DiagnosisSwitch,
     LoginInput,
     PasswordChange,
     PasswordForgotten,
@@ -514,6 +515,21 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
         return request.app.state.monitor.oncall.status()
+
+    @app.post("/api/admin/oncall/diagnosis")
+    async def oncall_diagnosis_switch(request: Request, body: DiagnosisSwitch):
+        """Turn Claude's incident analysis on or off. Off: no Claude API request."""
+        if request.state.user["role"] != "admin":
+            raise HTTPException(403, "Administrator access required")
+        monitor = request.app.state.monitor
+        diagnosis.set_admin_switch(request.app.state.store, body.enabled)
+        await monitor.health.publish({
+            "kind": "diagnosis_switch", "severity": "info", "source": None,
+            "title": "Claude analysis turned " + ("on" if body.enabled else "off"),
+            "detail": f"Changed by {request.state.user['username']} on the Monitoring page.",
+            "data": {"enabled": body.enabled},
+        })
+        return monitor.oncall.status()
 
     @app.post("/api/admin/oncall/test")
     async def oncall_test(request: Request):

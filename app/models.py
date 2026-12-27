@@ -261,6 +261,10 @@ class TrackingStatusUpdate(BaseModel):
     version: int = Field(ge=1)
 
 
+class DiagnosisSwitch(BaseModel):
+    enabled: bool
+
+
 class RecruiterBan(BaseModel):
     name: str = Field(min_length=1, max_length=200)
 

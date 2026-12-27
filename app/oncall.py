@@ -387,6 +387,8 @@ class OnCall:
             logger.warning("Heartbeat ping failed")
 
     def _start_diagnosis(self, key, incident):
+        if not diagnosis.switched_on(self.store, self.settings):
+            return  # Turned off: nothing is sent to the Claude API.
         task = asyncio.create_task(self._diagnosis(key, incident))
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
@@ -409,7 +411,10 @@ class OnCall:
             })
             await self.push(title, message, DEFAULT, AGENT_TAGS)
             return
-        if reason and diagnosis.key_present() and self.settings.diagnosis:
+        if (
+            reason and diagnosis.key_present()
+            and diagnosis.switched_on(self.store, self.settings)
+        ):
             # Only worth telling when a diagnosis was expected.
             message = f"I couldn't look into the {subject} alert this time: {reason}."
             await self.monitor.health.publish({
