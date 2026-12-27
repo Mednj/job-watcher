@@ -1332,3 +1332,6 @@ h2 { letter-spacing: -0.015em; }
   .job { padding: 14px; }
   .job-right > a { flex: 1 1 100%; justify-content: center; margin: 0; min-height: 44px; display: inline-flex; align-items: center; }
 }
+.oncall-switch { display: flex; gap: 12px; align-items: flex-start; margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line, rgba(127,127,127,.25)); cursor: pointer; }
+.oncall-switch input { width: 18px; height: 18px; margin-top: 2px; flex: none; }
+.oncall-switch small { display: block; margin-top: 2px; }

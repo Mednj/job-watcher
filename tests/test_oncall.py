@@ -574,3 +574,59 @@ async def test_rejected_thinking_setting_falls_back_to_defaults(store, clock, mo
     assert text == "Cause: rate limit."
     assert "thinking" in client.messages.calls[0]
     assert "thinking" not in client.messages.calls[1]
+
+
+async def test_admin_switch_off_sends_nothing_to_claude(store, clock, monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "test-placeholder")
+    monitor = Monitor(store, Settings())
+    assert diagnosis.status(store, monitor.settings)["enabled"] is True
+    diagnosis.set_admin_switch(store, False)
+    client = FakeClient(reply("Cause: x."))
+    text, reason = await diagnosis.diagnose(store, monitor, incident(), T0, lambda: client)
+    assert text is None and "turned off on the Monitoring page" in reason
+    assert client.messages.calls == []
+    assert diagnosis.used_today(store, monitor.settings, T0) == 0
+    status = diagnosis.status(store, monitor.settings)
+    assert status["enabled"] is False and status["admin_switch"] is False
+
+    # The page still rings, with no Claude message and no "couldn't look" message.
+    search(store, "hellowork")
+    monitor, oncall, phone, diagnoses = oncall_for(store, clock)
+    store.checks.record("hellowork", "error", error="HTTP 503", now=T0 + 60)
+    clock[0] = T0 + 600
+    await oncall.tick()
+    await settle(oncall)
+    assert [m["title"] for m in phone.messages] == ["HelloWork: no successful scan"]
+    assert diagnoses == []
+
+    # Survives a restart (kept in the database), and can be turned back on.
+    path = store.db.execute("PRAGMA database_list").fetchone()[2]
+    restarted = Store(path)
+    assert diagnosis.admin_switch(restarted) is False
+    diagnosis.set_admin_switch(restarted, True)
+    assert diagnosis.admin_switch(restarted) is True
+    restarted.close()
+    await oncall.close()
+
+
+def test_diagnosis_switch_api_is_admin_only(tmp_path):
+    app = create_app(
+        Settings(database=str(tmp_path / "api.sqlite3"), access_token="admin-test-password"),
+        run_monitor=False,
+    )
+    with TestClient(app) as client:
+        admin = login(client, "admin", "admin-test-password")
+        client.post("/api/users", json={"username": "bob", "password": "bob-test-password"},
+                    headers=admin)
+        bob = login(client, "bob", "bob-test-password")
+        off = {"enabled": False}
+        assert client.post("/api/admin/oncall/diagnosis", json=off, headers=bob).status_code == 403
+        response = client.post("/api/admin/oncall/diagnosis", json=off, headers=admin)
+        assert response.status_code == 200
+        assert response.json()["diagnosis"]["admin_switch"] is False
+        assert client.get("/api/admin/oncall", headers=admin).json()["diagnosis"][
+            "admin_switch"] is False
+        events = client.get("/api/monitoring/events", headers=admin).json()["events"]
+        assert events[0]["title"] == "Claude analysis turned off"
+        on = client.post("/api/admin/oncall/diagnosis", json={"enabled": True}, headers=admin)
+        assert on.json()["diagnosis"]["admin_switch"] is True

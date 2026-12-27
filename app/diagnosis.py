@@ -77,8 +77,31 @@ def key_present():
     return bool(os.getenv("ANTHROPIC_API_KEY", "").strip())
 
 
-def enabled(settings):
-    return settings.diagnosis and settings.diagnosis_daily_cap > 0 and key_present()
+# Admin switch on the Monitoring page, kept in the database so it survives restarts and
+# releases. Off means no request is sent to the Claude API, so no tokens are used.
+SWITCH_KEY = "diagnosis_switch"
+
+
+def admin_switch(store):
+    return store.get_state(SWITCH_KEY, "on") != "off"
+
+
+def set_admin_switch(store, on):
+    store.set_state(SWITCH_KEY, "on" if on else "off")
+
+
+def switched_on(store, settings):
+    """Both the server setting (CLAUDE_DIAGNOSIS) and the admin switch are on."""
+    return settings.diagnosis and admin_switch(store)
+
+
+def enabled(settings, store=None):
+    return (
+        settings.diagnosis
+        and (store is None or admin_switch(store))
+        and settings.diagnosis_daily_cap > 0
+        and key_present()
+    )
 
 
 def _day(settings, now):
@@ -92,8 +115,9 @@ def used_today(store, settings, now=None):
 
 def status(store, settings, now=None):
     return {
-        "enabled": enabled(settings),
+        "enabled": enabled(settings, store),
         "switched_on": settings.diagnosis,
+        "admin_switch": admin_switch(store),
         "key_configured": key_present(),
         "model": settings.diagnosis_model,
         "used_today": used_today(store, settings, now),
@@ -221,6 +245,8 @@ async def diagnose(store, monitor, incident, now=None, client_factory=None):
     settings = monitor.settings
     if not settings.diagnosis:
         return None, "Claude diagnosis is switched off (CLAUDE_DIAGNOSIS=off)"
+    if not admin_switch(store):
+        return None, "Claude diagnosis is turned off on the Monitoring page"
     if not key_present():
         return None, "no ANTHROPIC_API_KEY on the server"
     day_key = f"diagnosis_count:{_day(settings, now)}"

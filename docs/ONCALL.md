@@ -43,7 +43,8 @@ is used, unless it is "admin"). An empty answer is asked again once; every call 
 stop reason and token usage (never the text).
 
 - One call per incident, at most 20 a day (`DIAGNOSIS_DAILY_CAP`), no prompt caching, no tools.
-- `CLAUDE_DIAGNOSIS=off` switches it off.
+- Admins can turn it off on Monitoring > Phone paging ("Claude analysis of incidents"). The choice is kept in the database, survives restarts and releases, and is logged under Events. Off means no request is sent to the Claude API, so no tokens are used; paging is unchanged.
+- `CLAUDE_DIAGNOSIS=off` on the server switches it off too (the page switch is then greyed out).
 - The key comes from the `ANTHROPIC_API_KEY` GitHub Actions secret, passed only to the
   production deploy step and from there to the app container. It can also be set in
   `/etc/job-watcher.env`. The app only checks that it is set.

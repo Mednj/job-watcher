@@ -990,8 +990,10 @@ async function refreshOncall() {
     const o = await api("admin/oncall");
     const d = o.diagnosis;
     const diagnosisText = !d.switched_on
-      ? "switched off"
-      : !d.key_configured
+      ? "switched off on the server (CLAUDE_DIAGNOSIS=off)"
+      : !d.admin_switch
+        ? "off (turned off below): nothing is sent to Claude"
+        : !d.key_configured
         ? "off: no API key on the server yet"
         : `on (${esc(d.model)}), ${d.used_today} of ${d.daily_cap} used today`;
     const open = o.open.length
@@ -1008,10 +1010,30 @@ async function refreshOncall() {
       <li><strong>Self-healing:</strong> ${o.self_heal ? "on" : "off"} · <strong>Pushes today:</strong> ${o.pushes_today}</li>
     </ul>`;
     $("oncall-test").disabled = !o.paging;
+    $("diagnosis-switch").checked = d.switched_on && d.admin_switch;
+    $("diagnosis-switch").disabled = !d.switched_on;
   } catch (error) {
     $("oncall-status").textContent = error.message;
   }
 }
+$("diagnosis-switch").addEventListener("change", async (event) => {
+  const box = event.target;
+  const enabled = box.checked;
+  box.disabled = true;
+  try {
+    await api("admin/oncall/diagnosis", {
+      method: "POST",
+      body: JSON.stringify({ enabled }),
+    });
+    toast(enabled ? "Claude analysis turned on" : "Claude analysis turned off: no tokens will be used");
+  } catch (error) {
+    box.checked = !enabled;
+    toast(error.message, true);
+  } finally {
+    refreshOncall();
+    refreshMonitoring();
+  }
+});
 $("oncall-test").addEventListener("click", async () => {
   $("oncall-test").disabled = true;
   try {

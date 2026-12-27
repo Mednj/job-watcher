@@ -867,6 +867,16 @@
               <button class="secondary" id="oncall-test" type="button">Send test page</button>
             </div>
             <div id="oncall-status" class="muted">Loading…</div>
+            <label class="oncall-switch">
+              <input type="checkbox" id="diagnosis-switch" role="switch" disabled />
+              <span>
+                <strong>Claude analysis of incidents</strong>
+                <small class="muted">
+                  When off, no incident is sent to Claude, so no tokens are used
+                  from your Claude API key. Phone alerts keep working.
+                </small>
+              </span>
+            </label>
           </section>
           <h2>Events</h2>
           <div id="monitoring-events" class="jobs"></div>
