@@ -60,8 +60,8 @@ class Monitor:
         self.source_tasks = {}
         self.sleep = asyncio.sleep
         self.last_sweep = {}
-        # LinkedIn feed: end of the last fully read window, and 429s in a row.
-        self.feed_covered_at = None
+        # LinkedIn feed: until when each search's offers were read, and 429s in a row.
+        self.feed_covered = {}
         self.linkedin_strikes = 0
 
     async def start(self):
@@ -233,8 +233,9 @@ class Monitor:
         """Every enabled LinkedIn search, from every account: the LinkedIn feed.
 
         One shared query serves them all; each search keeps only the listings its own
-        keywords, contract, city and experience accept (feed_accepts). Searches over
-        `linkedin_merge_max` wait for the next round.
+        keywords, contract, city and experience accept (feed_accepts). The query holds
+        at most `linkedin_merge_max` different terms; searches with the same keywords
+        and contract share one. Searches left out go first in the next round.
         """
         if not self.settings.linkedin_merge:
             return []
@@ -244,7 +245,14 @@ class Monitor:
             if s["source"] == "linkedin" and s["enabled"]
         ]
         group.sort(key=lambda s: (s["id"] != chosen["id"], s["next_check"], s["id"]))
-        return group[: self.settings.linkedin_merge_max]
+        terms, members = set(), []
+        for search in group:
+            term = (search["keywords"].strip().casefold(), search["contract"])
+            if term not in terms and len(terms) >= self.settings.linkedin_merge_max:
+                continue
+            terms.add(term)
+            members.append(search)
+        return members
 
     def shared_group(self, chosen):
         """Every enabled search, from every account, that one request to a company site
@@ -388,15 +396,18 @@ class Monitor:
     def feed_window(self, members, now):
         """(seconds, sweep) for the next shared LinkedIn query.
 
-        The window covers everything since the last fully read window plus a 2 minute
-        overlap, never less than `linkedin_window`. It therefore follows the request
-        pace by itself, and stretches after a block or a failed page. Every
+        The window covers everything since the last round read without a refusal, for
+        the member waiting longest, plus a 2 minute overlap, never less than
+        `linkedin_window`. It therefore follows the request pace by itself, and
+        stretches after a block or a failed page. Every
         `linkedin_sweep` seconds, or when nothing is known, a 24 h sweep runs instead.
         """
-        covered = self.feed_covered_at
-        if covered is None:
-            known = [m.get("last_success") for m in members]
-            covered = min(known) if known and all(known) else None
+        for member in members:
+            # After a restart, or for a new search: go back to its last success.
+            if member["id"] not in self.feed_covered and member.get("last_success"):
+                self.feed_covered[member["id"]] = member["last_success"]
+        known = [self.feed_covered.get(m["id"]) for m in members]
+        covered = min(known) if known and all(known) else None
         last_sweep = self.last_sweep.setdefault("feed", now)
         if covered is None or now - last_sweep >= self.settings.linkedin_sweep:
             return 86400, True
@@ -423,7 +434,7 @@ class Monitor:
         ids = [m["id"] for m in members]
         note = f"{'sweep' if sweep else 'feed'} {window_seconds}s {ids}"
         start = time.perf_counter()
-        pages, complete = [], False
+        pages, complete, refused = [], False, False
         next_gap = None
         try:
             page = await self.fetcher(self.client, feed)
@@ -440,6 +451,7 @@ class Monitor:
                 try:
                     page = await self.fetcher(self.client, feed, page.next_offset)
                 except SourceError as exc:
+                    refused = True
                     self.store.checks.record(
                         "linkedin", classify(exc.status_code, str(exc)),
                         page=len(pages) + 1, status_code=exc.status_code,
@@ -484,12 +496,14 @@ class Monitor:
                     self.store.mark_seen(member["id"], "linkedin", raw_keys)
             if found:
                 self.wake_delivery.set()
-            # Only a fully read window moves the start of the next one forward; a page
-            # lost to a 429 is asked for again. A sweep reads only part of its 24 h.
-            if complete and not sweep:
-                self.feed_covered_at = now
-            elif sweep and self.feed_covered_at is None and complete:
-                self.feed_covered_at = now
+            # A page lost to a 429 is asked for again. A round that reached the page
+            # limit still moves the next window forward: LinkedIn sorts by relevance, so
+            # a longer window returns the same top results again, never completes, and
+            # used to grow to 24 h (2026-12-29). The sweep looks for the leftovers; it
+            # reads only part of its 24 h, so it counts only when it reached the end.
+            if complete or not (sweep or refused):
+                for member in members:
+                    self.feed_covered[member["id"]] = now
             if sweep and new_keys:
                 await self.report_sweep_misses(sorted(new_keys), window_seconds)
             self.linkedin_strikes = 0
