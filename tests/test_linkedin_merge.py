@@ -224,12 +224,60 @@ async def test_a_lost_page_is_asked_for_again(store, clock):
 
     monitor = Monitor(store, Settings(), fetcher=first_page_then_block)
     monitor.sleep = _no_sleep
-    monitor.feed_covered_at = clock[0] - 200
+    monitor.feed_covered = {java["id"]: clock[0] - 200}
     monitor.last_sweep = {"feed": clock[0]}
     await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
-    assert monitor.feed_covered_at == clock[0] - 200
+    assert monitor.feed_covered == {java["id"]: clock[0] - 200}
     clock[0] += 400
     assert monitor.feed_window([store.search(java["id"])], clock[0]) == (720, False)
+
+
+async def test_a_busy_window_does_not_keep_growing(store, clock):
+    java = add(store, "java")
+    windows = []
+
+    async def always_more(client, config, offset=0):
+        windows.append(LINKEDIN_WINDOW.get())
+        listing = job(len(windows), "Java dev")
+        return PageJobs([], [listing.key], True, offset + 10, [listing])
+
+    monitor = Monitor(store, Settings(), fetcher=always_more)
+    monitor.sleep = _no_sleep
+    monitor.feed_covered = {java["id"]: clock[0] - 6 * 3600}
+    monitor.last_sweep = {"feed": clock[0]}
+    for _ in range(3):
+        await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
+        clock[0] += 1800
+    # Five pages a round, then back to the time since the previous round.
+    assert windows[::5] == [6 * 3600 + 120, 1920, 1920]
+
+
+async def test_a_search_left_out_of_a_round_keeps_its_own_window(store, clock):
+    java, data = add(store, "java"), add(store, "data")
+    windows = []
+
+    async def fetcher(client, config, offset=0):
+        windows.append((config.keywords, LINKEDIN_WINDOW.get()))
+        return PageJobs([], ["linkedin:1"], False, None, [])
+
+    monitor = Monitor(store, Settings(linkedin_merge_max=1), fetcher=fetcher)
+    monitor.feed_covered = {java["id"]: clock[0] - 1800, data["id"]: clock[0] - 1800}
+    monitor.last_sweep = {"feed": clock[0]}
+    await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
+    clock[0] += 1800
+    await monitor.scan_group(monitor.linkedin_group(store.search(data["id"])))
+    assert windows == [("java", 1920), ("data", 3720)]
+
+
+def test_same_keywords_share_one_place_in_the_query(store):
+    alice = store.add_user("alice", "alice-test-password")
+    first = add(store, "java")
+    twin = add(store, "Java", user_id=alice["id"])
+    other = add(store, "data")
+    monitor = Monitor(store, Settings(linkedin_merge_max=1))
+    assert [s["id"] for s in monitor.linkedin_group(first)] == [first["id"], twin["id"]]
+    monitor = Monitor(store, Settings(linkedin_merge_max=2))
+    assert other["id"] in [s["id"] for s in monitor.linkedin_group(first)]
 
 
 async def test_sweep_reports_offers_the_feed_missed(store, clock):
