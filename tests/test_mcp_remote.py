@@ -27,6 +27,12 @@ def remote_app(tmp_path, **extra):
     return create_app(settings, run_monitor=False)
 
 
+def test_sign_ins_are_saved_without_waiting_for_the_disk(tmp_path):
+    with TestClient(remote_app(tmp_path), base_url=PUBLIC, follow_redirects=False) as client:
+        connect(client)
+        assert (tmp_path / "mcp-auth.sqlite3-wal").stat().st_size > 0
+
+
 def connect(client):
     """Register like Claude does, sign in on the page and exchange the code."""
     registered = client.post("/register", json={

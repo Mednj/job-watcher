@@ -1119,6 +1119,11 @@ def _mount_remote_mcp(app, settings):
         transport_factory=lambda: httpx.ASGITransport(app=app),
         timezone=settings.timezone,
     )
+    # Its sign-ins are saved on the website's loop. By default each save waits for several
+    # disk flushes, seconds on the server (freeze of 3.3 s seen on 2026-12-30). As for the
+    # main database, a power cut can at most lose the last sign-in.
+    remote.store.db.execute("PRAGMA journal_mode=WAL")
+    remote.store.db.execute("PRAGMA synchronous=NORMAL")
     app.mount("/", remote.app)
     logger.info("Remote MCP endpoint enabled at %s/mcp", settings.mcp_public_url)
     return remote
