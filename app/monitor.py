@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import httpx
 
+from app import parsing
 from app.checklog import classify
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
@@ -77,6 +78,7 @@ class Monitor:
         self.telegram_client = httpx.AsyncClient(timeout=self.settings.http_timeout)
         self.telegram = Telegram(self.settings, self.telegram_client)
         self.running = True
+        parsing.start()
         self.load_workday_facets()
         self.stagger_workday_boards()
         self.source_tasks = {
@@ -97,6 +99,7 @@ class Monitor:
             task.cancel()
         await asyncio.gather(*self.tasks, return_exceptions=True)
         await self.oncall.close()
+        parsing.stop()
         if self.client:
             await self.client.aclose()
         if self.telegram_client:

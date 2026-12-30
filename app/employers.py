@@ -15,6 +15,7 @@ from bs4 import BeautifulSoup
 from app.employer_catalog import EMPLOYERS
 from app.locations import is_french_location
 from app.models import Job, normalize
+from app.parsing import parse
 from app.sources import PageJobs, SourceError, restriction_delay
 
 LIMIT = 50
@@ -301,6 +302,10 @@ def parse_json_board(source, payload, *, site=None, scoped=False, label=""):
     return result
 
 
+def parse_workday(source, payload, site, scoped, label):
+    return parse_json_board(source, payload, site=site, scoped=scoped, label=label)
+
+
 def node_text(node, selector):
     match = node.select_one(selector)
     return match.get_text(" ", strip=True) if match else ""
@@ -490,11 +495,9 @@ async def fetch_workday(client, search, offset=0):
         total = payload.get("total")
         if offset:
             payload["total"] = len(listed)  # Only the first page carries the real count.
-        jobs = await asyncio.to_thread(
-            parse_json_board, search.source, payload,
-            site=board["url"].split("/")[-2],
-            scoped=bool(filters["france"]),
-            label="Stage" if stage and filters["intern"] else "",
+        jobs = await parse(
+            parse_workday, search.source, payload, board["url"].split("/")[-2],
+            bool(filters["france"]), "Stage" if stage and filters["intern"] else "",
         )
     except (ValueError, KeyError, IndexError, TypeError, AttributeError):
         raise SourceError(
@@ -584,13 +587,13 @@ async def fetch_employer(client, search, offset=0):
     response = await request_board(client, board, params, body)
     try:
         if kind == "avature_rss":
-            jobs = await asyncio.to_thread(parse_avature_rss, search.source, response.text)
+            jobs = await parse(parse_avature_rss, search.source, response.text)
         elif kind == "rss":
-            jobs = await asyncio.to_thread(parse_rss, search.source, response.text)
+            jobs = await parse(parse_rss, search.source, response.text)
         elif kind in ("successfactors", "teamtailor", "siemens", "google", "apple", "phenom"):
-            jobs = await asyncio.to_thread(parse_html_board, search.source, response.text)
+            jobs = await parse(parse_html_board, search.source, response.text)
         else:
-            jobs = await asyncio.to_thread(parse_json_board, search.source, response.json())
+            jobs = await parse(parse_json_board, search.source, response.json())
     except (ValueError, KeyError, IndexError, TypeError, AttributeError, ET.ParseError):
         raise SourceError(
             f"{board['name']} returned an invalid or changed search response"

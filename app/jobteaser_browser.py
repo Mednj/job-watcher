@@ -11,6 +11,7 @@ from bs4 import BeautifulSoup
 
 from app.locations import is_french_location
 from app.models import Job, normalize
+from app.parsing import parse
 from app.sources import SourceError
 
 LOCK = asyncio.Lock()
@@ -60,9 +61,9 @@ CHALLENGE_BODY_MARKERS = (
 )
 
 
-def raise_if_challenge(html):
+def raise_if_challenge(html, soup=None):
     """Stop on an already-visible challenge without requiring listings on the tab."""
-    soup = BeautifulSoup(html, "html.parser")
+    soup = soup or BeautifulSoup(html, "html.parser")
     title = soup.title.get_text(" ", strip=True).casefold() if soup.title else ""
     body = soup.get_text(" ", strip=True).casefold()
     if (
@@ -73,9 +74,16 @@ def raise_if_challenge(html):
         raise SourceError("JobTeaser security challenge: complete it manually in the browser", 300)
 
 
-def parse_page(html, page_url):
+def read_page(html, page_url):
+    """(offers, next page or None). These pages are heavy: parse each one only once."""
     soup = BeautifulSoup(html, "html.parser")
-    raise_if_challenge(html)
+    jobs = parse_page(html, page_url, soup)
+    return jobs, next_page_url(html, page_url, soup) if jobs else None
+
+
+def parse_page(html, page_url, soup=None):
+    soup = soup or BeautifulSoup(html, "html.parser")
+    raise_if_challenge(html, soup)
     jobs = {}
     cards = soup.select('[data-testid="jobad-card"]')
     for card in cards:
@@ -184,8 +192,8 @@ def parse_page(html, page_url):
     return list(jobs.values())
 
 
-def next_page_url(html, current_url):
-    soup = BeautifulSoup(html, "html.parser")
+def next_page_url(html, current_url, soup=None):
+    soup = soup or BeautifulSoup(html, "html.parser")
     link = soup.select_one(
         '[data-testid="job-ads-pagination"] a[aria-label="Aller à la page suivante"]'
     )
@@ -226,13 +234,13 @@ async def collect_pages(page, url, max_pages=5, page_delay=2):
             timeout=15000,
         )
         html = await page.content()
-        batch = parse_page(html, url)
+        batch, next_url = await parse(read_page, html, url)
         pages_checked += 1
         before = len(jobs)
         jobs.update({job.key: job for job in batch})
         if pages_checked > 1 and batch and len(jobs) == before:
             raise SourceError("JobTeaser returned repeated results on a different page")
-        url = next_page_url(html, url) if batch else None
+        url = next_url
         if url and pages_checked < max_pages:
             await asyncio.sleep(page_delay)
     logger.info(
@@ -316,7 +324,7 @@ async def fetch_browser(search):
                     page = pages[0]
                     # Inspect the already-loaded tab first. Do not refresh a manual challenge,
                     # but a normal landing page is not expected to contain search results.
-                    raise_if_challenge(await page.content())
+                    await parse(raise_if_challenge, await page.content())
                     keyword = (
                         "informatique" if normalize(search.keywords) == "it" else search.keywords
                     )
