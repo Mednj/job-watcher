@@ -791,9 +791,9 @@ document.addEventListener("click", async (event) => {
     if (button.dataset.page === "users") refreshUsers();
     if (button.dataset.page === "monitoring") {
       refreshMonitoring();
-      refreshChecks();
+      refreshChecks(true);
       refreshOncall();
-      Charts.openMonitoring();
+      Charts.openMonitoring(true);
     }
     if (button.dataset.page === "activity") {
       refreshActivity();
@@ -1058,9 +1058,10 @@ let checksSource = null;
 let checksHours = 24;
 const pct = (value) => (value == null ? "—" : `${Math.round(value * 1000) / 10}%`);
 const secs = (value) => (value == null ? "—" : duration(value * 1000));
-async function refreshChecks() {
+// `ready`: show the copy the server keeps prepared at once, then the current numbers.
+async function refreshChecks(ready = false) {
   try {
-    const data = await api(`admin/source-checks?hours=${checksHours}`);
+    const data = await api(`admin/source-checks?hours=${checksHours}${ready ? "&ready=1" : ""}`);
     const rows = [...data.sources].sort(
       (a, b) =>
         (BIG_THREE.includes(b.source) - BIG_THREE.includes(a.source)) ||
@@ -1074,6 +1075,7 @@ async function refreshChecks() {
           })
           .join("")
       : '<tr><td colspan="10" class="muted">No checks recorded yet. They appear as soon as the scanner runs.</td></tr>';
+    if (ready) return refreshChecks();
     if (checksSource) await showChecks(checksSource);
   } catch (error) {
     toast(error.message, true);

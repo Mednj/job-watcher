@@ -24,15 +24,16 @@ def test_opening_reports_are_served_without_reading_the_database(store, monkeypa
     spent, pause = reports.prepare()
     assert pause >= prepared.EVERY_SECONDS
     monkeypatch.setattr(insights, "connect", None)  # Any read would now fail.
-    assert reports.summary(24)["sources"][0]["checks"] == 1
-    assert [row["source"] for row in reports.timeline(24)["sources"]] == ["wttj"]
+    assert reports.summary(24, ready=True)["sources"][0]["checks"] == 1
+    assert [row["source"] for row in reports.timeline(24, ready=True)["sources"]] == ["wttj"]
     with pytest.raises(TypeError):
-        reports.summary(168)
+        reports.summary(24)
 
 
-def test_reports_that_are_not_prepared_are_always_current(store):
+def test_current_reports_never_come_from_the_prepared_copy(store):
     reports = prepared.Prepared(store)
     store.checks.record("wttj", "ok")
+    reports.prepare()
     assert reports.summary(24)["sources"][0]["checks"] == 1
     store.checks.record("wttj", "ok")
     assert reports.summary(24)["sources"][0]["checks"] == 2
@@ -43,10 +44,10 @@ def test_an_old_report_is_read_again(store):
     store.checks.record("wttj", "ok")
     reports.prepare()
     store.checks.record("wttj", "ok")
-    assert reports.summary(24)["sources"][0]["checks"] == 1
+    assert reports.summary(24, ready=True)["sources"][0]["checks"] == 1
     when, seconds, report = reports.reports["summary", 24]
     reports.reports["summary", 24] = (when - 3600, seconds, report)
-    assert reports.summary(24)["sources"][0]["checks"] == 2
+    assert reports.summary(24, ready=True)["sources"][0]["checks"] == 2
 
 
 @pytest.mark.asyncio

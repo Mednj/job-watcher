@@ -571,11 +571,16 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return {"ok": True, "detail": "Test page sent"}
 
     @app.get("/api/admin/source-checks")
-    async def source_checks(request: Request, hours: int = Query(default=24, ge=1, le=24 * 7)):
-        """Per-source check history: success rate, 429s, blocked time, gaps between scans."""
+    async def source_checks(
+        request: Request, hours: int = Query(default=24, ge=1, le=24 * 7), ready: bool = False
+    ):
+        """Per-source check history: success rate, 429s, blocked time, gaps between scans.
+
+        `ready=1` accepts the copy prepared in the last minutes, which is answered at once.
+        """
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
-        return await run_in_threadpool(request.app.state.monitor.prepared.summary, hours)
+        return await run_in_threadpool(request.app.state.monitor.prepared.summary, hours, ready)
 
     @app.get("/api/admin/source-checks/{source}")
     async def source_check_detail(
@@ -609,12 +614,12 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             raise HTTPException(403, "Administrator access required")
 
     @app.get("/api/admin/checks-timeline")
-    def checks_timeline(request: Request, hours: int = Query(default=24)):
+    def checks_timeline(request: Request, hours: int = Query(default=24), ready: bool = False):
         """Graphs of the Monitoring page: every source per slice of the window."""
         require_admin(request)
         if hours not in insights.WINDOWS:
             raise HTTPException(422, "Unknown window")
-        return request.app.state.monitor.prepared.timeline(hours)
+        return request.app.state.monitor.prepared.timeline(hours, ready)
 
     @app.get("/api/admin/checks-log")
     def checks_log(

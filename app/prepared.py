@@ -2,7 +2,8 @@
 
 A day of checks is spread over thousands of places in the database file. When nobody has
 looked for a while the server has to fetch them from its slow disk again. The Monitor
-therefore prepares the reports the page opens with every minute, in a worker thread.
+therefore prepares the reports the page opens with every minute, in a worker thread. The
+page shows those at once, then asks for the current ones.
 """
 
 import threading
@@ -25,11 +26,12 @@ class Prepared:
         self.fresh_for = {}
         self.locks = {}
 
-    def summary(self, hours):
-        return self._get("summary", hours)
+    def summary(self, hours, ready=False):
+        """Current, or with `ready` the prepared one if there is one."""
+        return self._get("summary", hours, ready)
 
-    def timeline(self, hours):
-        return self._get("timeline", hours)
+    def timeline(self, hours, ready=False):
+        return self._get("timeline", hours, ready)
 
     def prepare(self):
         """Read the opening reports again; returns how long to wait before the next time."""
@@ -42,25 +44,25 @@ class Prepared:
             self.fresh_for[name, OPENING_HOURS] = pause + 2 * spent + 30
         return spent, pause
 
-    def _get(self, name, hours):
-        report = self._ready(name, hours)
+    def _get(self, name, hours, ready):
+        report = self._kept(name, hours, ready)
         if report is None:
             # Two visits at once share one read.
             with self.locks.setdefault((name, hours), threading.Lock()):
-                report = self._ready(name, hours)
+                report = self._kept(name, hours, ready)
                 if report is None:
                     self._read(name, hours)
                     report = self.reports[name, hours][2]
         return report
 
-    def _ready(self, name, hours):
+    def _kept(self, name, hours, ready):
         if (name, hours) not in self.reports:
             return None
         when, seconds, report = self.reports[name, hours]
-        fresh_for = self.fresh_for.get((name, hours))
-        if fresh_for is None:
-            # Nobody prepares this one: only keep it if reading it again is slow.
-            fresh_for = EVERY_SECONDS if seconds >= SLOW_SECONDS else 0
+        # Otherwise only keep it if reading it again is slow.
+        fresh_for = EVERY_SECONDS if seconds >= SLOW_SECONDS else 0
+        if ready:
+            fresh_for = max(fresh_for, self.fresh_for.get((name, hours), 0))
         return report if time.monotonic() - when < fresh_for else None
 
     def _read(self, name, hours):
