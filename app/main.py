@@ -1113,17 +1113,16 @@ def _mount_remote_mcp(app, settings):
     """
     from job_watcher_mcp.remote import build_remote_app
 
+    from .connector import keep_off_the_loop
+
+    sign_ins = str(Path(settings.database).parent / "mcp-auth.sqlite3")
     remote = build_remote_app(
         settings.mcp_public_url,
-        str(Path(settings.database).parent / "mcp-auth.sqlite3"),
+        sign_ins,
         transport_factory=lambda: httpx.ASGITransport(app=app),
         timezone=settings.timezone,
     )
-    # Its sign-ins are saved on the website's loop. By default each save waits for several
-    # disk flushes, seconds on the server (freeze of 3.3 s seen on 2026-12-30). As for the
-    # main database, a power cut can at most lose the last sign-in.
-    remote.store.db.execute("PRAGMA journal_mode=WAL")
-    remote.store.db.execute("PRAGMA synchronous=NORMAL")
+    keep_off_the_loop(remote, sign_ins)
     app.mount("/", remote.app)
     logger.info("Remote MCP endpoint enabled at %s/mcp", settings.mcp_public_url)
     return remote
