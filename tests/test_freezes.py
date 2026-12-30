@@ -5,7 +5,7 @@ import time
 import pytest
 
 from app import freezes
-from app.models import SearchInput
+from app.models import Job, SearchInput
 from app.store import Store
 
 
@@ -72,3 +72,42 @@ def test_seen_offers_are_saved_again_once_a_day_only(store):
     store.mark_seen(search, "wttj", ["wttj:1", "wttj:2"])
     assert seen()["wttj:1"] >= first["wttj:1"]
     assert seen()["wttj:2"] == first["wttj:2"]
+
+
+def test_an_unchanged_offer_is_not_saved_again_at_each_check(store):
+    config = SearchInput(name="A", keywords="java", sources=["wttj"])
+    mine = store.add_search(config)["id"]
+    alice = store.add_user("alice", "test-password-only")["id"]
+    hers = store.add_search(config, alice)["id"]
+    config = config.for_source("wttj")
+
+    def scan(search, label="il y a 5 minutes"):
+        job = Job(
+            "wttj", "1", "Développeur Java", "Acme", "Paris", "https://x.fr/1",
+            published_label=label,
+        )
+        changes = store.db.total_changes
+        store.record_scan(search, config, [job], 1)
+        return store.db.total_changes - changes
+
+    def seen(user):
+        return store.db.execute(
+            "SELECT s.last_seen,j.last_seen,j.payload FROM user_job_state s "
+            "JOIN jobs j ON j.key=s.job_key WHERE s.user_id=?", (user,)
+        ).fetchone()
+
+    scan(mine), scan(hers)
+    before = tuple(seen(1))
+    assert scan(mine) == 1  # Only the time of the check itself.
+    assert tuple(seen(1)) == before
+    scan(mine, "il y a 10 minutes")
+    assert seen(1)[0] == seen(1)[1] > before[0]
+    assert "10 minutes" in seen(1)[2]
+    assert seen(alice)[0] < seen(alice)[1]
+    scan(hers, "il y a 10 minutes")
+    assert seen(alice)[0] >= seen(alice)[1]
+    with store.db:
+        store.db.execute("UPDATE jobs SET last_seen=last_seen-601")
+        store.db.execute("UPDATE user_job_state SET last_seen=last_seen-601")
+    scan(mine, "il y a 10 minutes")
+    assert time.time() - seen(1)[0] < 5 and time.time() - seen(1)[1] < 5
