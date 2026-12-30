@@ -50,6 +50,8 @@ def connect(path):
     return closing(db)
 
 
+# "GROUP BY +source" below: the "+" makes SQLite find the window by time. Without it, it
+# reads every check of the week in source order, even for a one-hour graph.
 def _totals(db, hourly, since, until):
     """Checks, refusals, new offers and time spent per source between two moments."""
     if hourly:
@@ -64,7 +66,7 @@ def _totals(db, hourly, since, until):
         rows = db.execute(
             "SELECT source,count(*) AS checks,sum(outcome='ok') AS ok,sum(new) AS new,"
             "sum(duration_ms) AS duration,count(duration_ms) AS timed "
-            "FROM source_checks WHERE at>=? AND at<? GROUP BY source",
+            "FROM source_checks WHERE at>=? AND at<? GROUP BY +source",
             (since, until),
         )
     return {
@@ -102,7 +104,7 @@ def checks_timeline(db, hours=24, now=None):
             "sum(outcome='rate_limited') AS rate_limited,sum(outcome='blocked') AS blocked,"
             "sum(outcome='error') AS error,sum(new) AS new,sum(duration_ms) AS duration,"
             "count(duration_ms) AS timed "
-            "FROM source_checks WHERE at>=? GROUP BY source,slot",
+            "FROM source_checks WHERE at>=? GROUP BY +source,slot",
             (since, size, since),
         )
     sources = {}

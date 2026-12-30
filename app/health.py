@@ -82,12 +82,12 @@ def source_issues(store, monitor, user_id, now, threshold, started_at):
         # source legitimately queues searches, so allow two full rounds of its gap.
         pacing = monitor.source_status(source)
         healthy = [row for row in rows if not row["failures"]]
-        rounds = monitor.rounds(source)
-        allowed = max(threshold, 2 * pacing["gap_seconds"] * rounds)
         due = [
             max(row["next_check"], pacing["next_request"], started_at) for row in healthy
         ]
-        if due and now - min(due) >= allowed:
+        if not due or now - min(due) < threshold:
+            continue  # On time: no need to count the rounds, which reads every account.
+        if now - min(due) >= 2 * pacing["gap_seconds"] * monitor.rounds(source):
             last_success = max((row["last_success"] or 0 for row in healthy), default=0)
             issues[source] = {
                 "kind": "stalled",

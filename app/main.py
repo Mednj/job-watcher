@@ -5,6 +5,7 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager
+from copy import copy
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
@@ -12,6 +13,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
@@ -297,18 +299,33 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             data, media_type=media_type, headers={"Cache-Control": "public, max-age=604800"}
         )
 
+    async def in_reader(work, *args, **kwargs):
+        """Run `work(store, ...)` in a worker thread, on a read-only connection.
+
+        The scanner, the alerts and every page share one event loop: a page that reads a
+        lot must not make all the others wait.
+        """
+        def run():
+            with app.state.store.reader() as store:
+                return work(store, *args, **kwargs)
+        return await run_in_threadpool(run)
+
     @app.get("/api/status")
     async def status(request: Request):
-        store, monitor = request.app.state.store, request.app.state.monitor
-        user_id = request.state.user["id"]
+        return JSONResponse(await in_reader(dashboard_status, request.state.user))
+
+    def dashboard_status(store, user):
+        monitor = copy(app.state.monitor)
+        monitor.store = store
+        user_id = user["id"]
         searches = store.searches(user_id)
         for search in searches:
             search.pop("user_id", None)
         return {
             "user": {
-                "id": request.state.user["id"],
-                "username": request.state.user["username"],
-                "role": request.state.user["role"],
+                "id": user["id"],
+                "username": user["username"],
+                "role": user["role"],
             },
             "server_time": time.time(),
             "monitor_running": monitor.running,
@@ -331,7 +348,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
 
     @app.get("/api/source-performance")
     async def performance(request: Request):
-        return source_performance(request.app.state.store, request.state.user["id"])
+        return await in_reader(source_performance, request.state.user["id"])
 
     @app.get("/api/jobs")
     async def jobs(
@@ -347,22 +364,24 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         offset: int = Query(default=0, ge=0),
         posted: Literal["5h", "24h", "week"] | None = None,
     ):
-        store = request.app.state.store
+        user_id = request.state.user["id"]
         window = {"5h": 5 * 3600, "24h": 86400, "week": 7 * 86400}
         posted_after = time.time() - window[posted] if posted else None
-        jobs, total = store.jobs(
-            limit, source, status, q, request.state.user["id"], include_unmatched, sort,
-            opened_not_applied=opened, offset=offset, posted_after=posted_after,
-            with_total=True,
-        )
+
+        def read(store):
+            jobs, total = store.jobs(
+                limit, source, status, q, user_id, include_unmatched, sort,
+                opened_not_applied=opened, offset=offset, posted_after=posted_after,
+                with_total=True,
+            )
+            return jobs, total, store.job_search_names(user_id, [job["key"] for job in jobs])
+
+        jobs, total, names = await in_reader(read)
         # Numbered pages: the body stays a plain list (MCP and older clients read it);
         # the total for the same filters travels in a header.
         response.headers["X-Total-Count"] = str(total)
         if q and q.strip():
             track(request, "feed_query", {"query": q.strip(), "results": len(jobs)})
-        names = request.app.state.store.job_search_names(
-            request.state.user["id"], [job["key"] for job in jobs]
-        )
         for job in jobs:
             job.pop("user_id", None)
             job["matched_searches"] = names.get(job["key"], [])
@@ -548,7 +567,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         """Per-source check history: success rate, 429s, blocked time, gaps between scans."""
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
-        return request.app.state.store.checks.summary(hours)
+        return await in_reader(lambda store: store.checks.summary(hours))
 
     @app.get("/api/admin/source-checks/{source}")
     async def source_check_detail(
@@ -563,14 +582,18 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             raise HTTPException(403, "Administrator access required")
         if source not in SOURCES:
             raise HTTPException(404, "Unknown source")
-        checks = request.app.state.store.checks
-        summary = checks.summary(min(hours, 24 * 7), sources=[source])["sources"]
-        return {
-            "source": source,
-            "summary": summary[0] if summary else None,
-            "hourly": checks.hourly(source, hours),
-            "checks": checks.recent(source, limit, before),
-        }
+
+        def read(store):
+            checks = store.checks
+            summary = checks.summary(min(hours, 24 * 7), sources=[source])["sources"]
+            return {
+                "source": source,
+                "summary": summary[0] if summary else None,
+                "hourly": checks.hourly(source, hours),
+                "checks": checks.recent(source, limit, before),
+            }
+
+        return await in_reader(read)
 
     # The reports below are plain functions, so they run in a worker thread.
     def require_admin(request):
@@ -628,7 +651,9 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         """Usage of every account (sign-ins, searches, clicks). Administrators only."""
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
-        return activity.overview(request.app.state.store.db, timezone=settings.timezone)
+        return await in_reader(
+            lambda store: activity.overview(store.db, timezone=settings.timezone)
+        )
 
     @app.get("/api/admin/activity/{user_id}")
     async def admin_user_activity(
@@ -636,9 +661,9 @@ def create_app(settings: Settings | None = None, run_monitor=True):
     ):
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
-        result = activity.user_detail(
-            request.app.state.store.db, user_id, timezone=settings.timezone, limit=limit
-        )
+        result = await in_reader(lambda store: activity.user_detail(
+            store.db, user_id, timezone=settings.timezone, limit=limit
+        ))
         if not result:
             raise HTTPException(404, "User not found")
         return result

@@ -4,9 +4,12 @@ import secrets
 import sqlite3
 import statistics
 import time
+from contextlib import contextmanager
+from copy import copy
 from functools import lru_cache
 from hashlib import blake2b
 from pathlib import Path
+from queue import Empty, Full, Queue
 
 from app import activity
 from app.auth import hash_password, session_hash, verify_password
@@ -34,6 +37,12 @@ def _internship_search(config, priority):
     return SearchInput.model_validate_json(config).model_copy(
         update={"priority_companies": json.loads(priority or "[]")}
     )
+
+
+@lru_cache(maxsize=20_000)
+def _normalized_company(name):
+    """The feed asks this for every offer on each refresh, for the same few employers."""
+    return normalize(name)
 
 
 class Store:
@@ -73,17 +82,10 @@ class Store:
     def __init__(self, path: str, bootstrap_password="", telegram_token="", telegram_chat_id=""):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         self.db = sqlite3.connect(path, check_same_thread=False)
-        self.db.row_factory = sqlite3.Row
+        self.path = path
+        self._readers = Queue(maxsize=4)
         self.match_cache = {}
-        self.db.create_function("normalize_company", 1, normalize, deterministic=True)
-        self.db.create_function("job_fingerprint", 1, payload_fingerprint, deterministic=True)
-        self.db.create_function(
-            "publication_sort_time", 2, publication_sort_time, deterministic=True
-        )
-        self.db.create_function("posted_since", 4, posted_since, deterministic=True)
-        self.db.create_function(
-            "matches_internship_search", 3, self._matches_internship_search, deterministic=True
-        )
+        self._prepare(self.db)
         self.db.execute("PRAGMA journal_mode=WAL")
         # With WAL, NORMAL flushes to disk at checkpoints instead of at every commit. A
         # crash of the app loses nothing; a power cut can lose the last moments, never
@@ -675,27 +677,84 @@ class Store:
                 ).rowcount
             )
 
+    def _prepare(self, db):
+        """What every connection needs: named columns and the functions the queries call."""
+        db.row_factory = sqlite3.Row
+        db.create_function("normalize_company", 1, _normalized_company, deterministic=True)
+        db.create_function("job_fingerprint", 1, payload_fingerprint, deterministic=True)
+        db.create_function("publication_sort_time", 2, publication_sort_time, deterministic=True)
+        db.create_function("posted_since", 4, posted_since, deterministic=True)
+        db.create_function(
+            "matches_internship_search", 3, self._matches_internship_search, deterministic=True
+        )
+
+    @contextmanager
+    def reader(self):
+        """This store on a read-only connection of its own, for one page request.
+
+        Requests run in worker threads: a long read then never holds up the scanner, the
+        alerts or the other pages, which all share the main connection.
+        """
+        try:
+            view = self._readers.get_nowait()
+        except Empty:
+            db = sqlite3.connect(self.path, timeout=5, check_same_thread=False)
+            self._prepare(db)
+            db.execute("PRAGMA query_only=ON")
+            view = copy(self)
+            view.db = db
+            view.checks = self.checks.on(db)
+        try:
+            yield view
+        finally:
+            try:
+                self._readers.put_nowait(view)
+            except Full:
+                view.db.close()
+
     def close(self):
+        while not self._readers.empty():
+            self._readers.get_nowait().db.close()
         self.db.close()
 
-    def searches(self, user_id=1):
-        result = []
-        priority = [company["normalized"] for company in self.priority_companies(user_id)]
-        for row in self.db.execute(
-            "SELECT * FROM searches WHERE user_id=? ORDER BY id", (user_id,)
-        ):
-            data = {"id": row["id"], "user_id": row["user_id"], **json.loads(row["config"])}
-            data["priority_companies"] = priority
-            data["telegram_alerts"] = bool(row["telegram_alerts"])
-            states = [
-                dict(x)
-                for x in self.db.execute(
-                    "SELECT * FROM search_sources WHERE search_id=? ORDER BY source", (row["id"],)
-                )
+    def _search_base(self, row, priorities):
+        """A saved search as its owner configured it, without the state of its sources."""
+        owner = row["user_id"]
+        if owner not in priorities:
+            priorities[owner] = [
+                company["normalized"] for company in self.priority_companies(owner)
             ]
-            for item in states:
-                item.pop("search_id")
-                item["initialized"] = bool(item["initialized"])
+        return {
+            "id": row["id"], "user_id": owner, **json.loads(row["config"]),
+            "priority_companies": priorities[owner],
+            "telegram_alerts": bool(row["telegram_alerts"]),
+        }
+
+    @staticmethod
+    def _source_state(row):
+        state = dict(row)
+        state.pop("search_id")
+        state["initialized"] = bool(state["initialized"])
+        return state
+
+    def _load_searches(self, where, params):
+        rows = self.db.execute(
+            f"SELECT * FROM searches WHERE {where} ORDER BY user_id,id", params
+        ).fetchall()
+        # One read for the sources of all these searches, instead of one per search.
+        states_of = {row["id"]: [] for row in rows}
+        for state in self.db.execute(
+            f"SELECT * FROM search_sources WHERE search_id IN "
+            f"(SELECT id FROM searches WHERE {where}) ORDER BY search_id,source",
+            params,
+        ):
+            # A search added between the two reads shows up in the next one.
+            if state["search_id"] in states_of:
+                states_of[state["search_id"]].append(self._source_state(state))
+        result, priorities = [], {}
+        for row in rows:
+            data = self._search_base(row, priorities)
+            states = states_of[row["id"]]
             data["source_statuses"] = states
             data["initialized"] = all(x["initialized"] for x in states)
             for key in ("last_count", "last_new", "failures"):
@@ -710,6 +769,9 @@ class Store:
             result.append(data)
         return result
 
+    def searches(self, user_id=1):
+        return self._load_searches("user_id=?", (user_id,))
+
     def source_due(self, source, now):
         """Cheap test, run twice a second per source, before loading any search."""
         return self.db.execute(
@@ -720,33 +782,32 @@ class Store:
         ).fetchone() is not None
 
     def searches_for_source(self, source, user_id=None):
-        result = []
-        searches = (
-            [
-                search
-                for user in self.db.execute("SELECT id FROM users")
-                for search in self.searches(user[0])
-            ]
-            if user_id is None
-            else self.searches(user_id)
-        )
-        for search in searches:
-            for status in search["source_statuses"]:
-                if status["source"] == source:
-                    result.append({**search, **status})
-        return result
+        """Every search on one source, with its state there (not its other sources).
+
+        The scanner asks for this all the time: it reads that source's rows only."""
+        owner = "" if user_id is None else " AND s.user_id=?"
+        params = (source,) if user_id is None else (source, user_id)
+        states = {
+            row["search_id"]: self._source_state(row)
+            for row in self.db.execute("SELECT * FROM search_sources WHERE source=?", (source,))
+        }
+        priorities = {}
+        return [
+            {**self._search_base(row, priorities), **states[row["id"]]}
+            for row in self.db.execute(
+                "SELECT s.* FROM searches s JOIN search_sources ss ON ss.search_id=s.id "
+                f"WHERE ss.source=?{owner} ORDER BY s.user_id,s.id",
+                params,
+            ).fetchall()
+            if row["id"] in states
+        ]
 
     def search(self, search_id, user_id=None):
-        searches = (
-            [
-                search
-                for user in self.db.execute("SELECT id FROM users")
-                for search in self.searches(user[0])
-            ]
-            if user_id is None
-            else self.searches(user_id)
+        found = (
+            self._load_searches("id=?", (search_id,)) if user_id is None
+            else self._load_searches("id=? AND user_id=?", (search_id, user_id))
         )
-        return next((x for x in searches if x["id"] == search_id), None)
+        return found[0] if found else None
 
     def add_search(self, config: SearchInput, user_id=1):
         with self.db:
@@ -1579,7 +1640,7 @@ class Store:
         }
         latency_rows = self.db.execute(
             "SELECT (state.sent_at-state.detected_at)*1000 FROM user_job_state state "
-            "JOIN jobs ON jobs.key=state.job_key WHERE state.user_id=? AND state.status='sent'",
+            "WHERE state.user_id=? AND state.status='sent'",
             (user_id,),
         ).fetchall()
         latencies = [max(0, row[0]) for row in latency_rows if row[0] is not None]

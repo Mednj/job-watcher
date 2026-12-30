@@ -273,6 +273,8 @@ class Monitor:
         if source == "linkedin" and self.settings.linkedin_merge:
             return 1
         searches = self.store.searches_for_source(source)
+        if EMPLOYERS.get(source, {}).get("kind") not in SHARED_KINDS:
+            return len(searches)
         shared = sum(
             shares_query(SearchInput.model_validate(s).for_source(source)) for s in searches
         )
