@@ -11,6 +11,7 @@ Nothing here stores account data: only the source, the saved search id and the e
 
 import os
 import time
+from copy import copy
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS source_checks (
@@ -127,6 +128,12 @@ class CheckLog:
         except Exception:  # noqa: BLE001
             pass
 
+    def on(self, db):
+        """The same reports, read through another connection."""
+        view = copy(self)
+        view.db = db
+        return view
+
     # ---- reports -------------------------------------------------------------------
 
     def summary(self, hours=24, now=None, sources=None):
@@ -138,68 +145,95 @@ class CheckLog:
         if sources:
             where += f" AND source IN ({','.join('?' * len(sources))})"
             params += list(sources)
-        rows = self.db.execute(
-            f"SELECT source,at,outcome,new,fetched,error,status_code FROM source_checks "
-            f"WHERE {where} ORDER BY source,at",
+        # SQLite does the counting: a busy day is over 100,000 checks, and loading each
+        # one into Python made the page wait and held up everything else. The "+" makes it
+        # find the window by time instead of reading the whole week in source order.
+        totals = self.db.execute(
+            "SELECT source,count(*) AS total,min(at) AS first,sum(new) AS new,"
+            "sum(fetched) AS fetched,"
+            + ",".join(f"sum(outcome='{outcome}') AS {outcome}" for outcome in OUTCOMES)
+            + ",min(CASE WHEN outcome='ok' THEN at END) AS first_ok,"
+            "max(CASE WHEN outcome='ok' THEN at END) AS last_ok "
+            f"FROM source_checks WHERE {where} GROUP BY +source",
             params,
         ).fetchall()
-        by_source = {}
-        for row in rows:
-            by_source.setdefault(row[0], []).append(row)
+        problems = {}
+        for source, status, error, count in self.db.execute(
+            "SELECT source,status_code,error,count(*) FROM source_checks "
+            f"WHERE {where} AND outcome!='ok' GROUP BY source,status_code,error "
+            "ORDER BY source,min(at)",
+            params,
+        ):
+            key = f"HTTP {status}" if status else (error or "error")[:80]
+            errors = problems.setdefault(source, {})
+            errors[key] = errors.get(key, 0) + count
+        # Pauses between two successful checks: those that count as outages, and the longest.
+        pauses, longest = {}, {}
+        for source, start, end in self.db.execute(
+            "WITH pauses AS MATERIALIZED (SELECT source,at,"
+            "lag(at) OVER (PARTITION BY +source ORDER BY at) AS previous "
+            f"FROM source_checks WHERE {where} AND outcome='ok') "
+            "SELECT * FROM (SELECT source,previous,at FROM pauses WHERE at-previous>=? "
+            "ORDER BY source,at) "
+            "UNION ALL SELECT source,NULL,max(at-previous) FROM pauses GROUP BY source",
+            [*params, OUTAGE_SECONDS],
+        ):
+            if start is None:
+                longest[source] = end
+            else:
+                pauses.setdefault(source, []).append((start, end))
         result = [
-            self._source_stats(source, checks, since, now) for source, checks in by_source.items()
+            self._source_stats(
+                row, problems.get(row["source"], {}), pauses.get(row["source"], []),
+                longest.get(row["source"]) or 0, since, now,
+            )
+            for row in totals
         ]
         result.sort(key=lambda item: (-item["down_seconds"], item["source"]))
         return {"hours": hours, "since": since, "until": now, "sources": result}
 
-    def _source_stats(self, source, checks, since, now):
-        counts = dict.fromkeys(OUTCOMES, 0)
-        new = fetched = 0
-        last_error = None
-        errors = {}
-        ok_times = []
-        for _, at, outcome, found, got, error, status in checks:
-            counts[outcome] = counts.get(outcome, 0) + 1
-            new += found or 0
-            fetched += got or 0
-            if outcome == "ok":
-                ok_times.append(at)
-            else:
-                key = f"HTTP {status}" if status else (error or "error")[:80]
-                errors[key] = errors.get(key, 0) + 1
-                last_error = {"at": at, "outcome": outcome, "status_code": status, "error": error}
+    def _source_stats(self, row, errors, pauses, longest, since, now):
+        source, total, ok = row["source"], row["total"], row["ok"]
+        last_error = self.db.execute(
+            "SELECT at,outcome,status_code,error FROM source_checks "
+            "WHERE source=? AND at>=? AND outcome!='ok' ORDER BY at DESC,id DESC LIMIT 1",
+            (source, since),
+        ).fetchone() if ok < total else None
         # Gaps between successful checks (and from the last one to now) show how long
         # the source really went without a scan. Clipped to the report window.
         # Before logging began there is nothing to judge: start at the first check.
-        previous = since if self._logged_before(source, since) else checks[0][1]
-        gaps, outages = [], []
-        for index, moment in enumerate([*ok_times, now]):
-            gap = moment - previous
-            gaps.append(gap)
-            if gap >= OUTAGE_SECONDS:
-                outages.append({
-                    "from": previous,
-                    "to": moment,
-                    "seconds": round(gap),
-                    "ongoing": index == len(ok_times),
-                })
-            previous = moment
-        between = [b - a for a, b in zip(ok_times, ok_times[1:])]
-        total = len(checks)
+        begin = since if self._logged_before(source, since) else row["first"]
+        gaps = (
+            [(begin, row["first_ok"]), *pauses, (row["last_ok"], now)] if ok else [(begin, now)]
+        )
+        outages = [
+            {
+                "from": start,
+                "to": end,
+                "seconds": round(end - start),
+                "ongoing": index == len(gaps) - 1,
+            }
+            for index, (start, end) in enumerate(gaps)
+            if end - start >= OUTAGE_SECONDS
+        ]
         return {
             "source": source,
             "checks": total,
-            **counts,
-            "success_rate": round(counts["ok"] / total, 3) if total else None,
-            "new": new,
-            "fetched": fetched,
-            "last_ok": ok_times[-1] if ok_times else None,
-            "avg_seconds_between_ok": round(sum(between) / len(between), 1) if between else None,
-            "max_seconds_without_ok": round(max(gaps)),
-            "down_seconds": round(sum(o["seconds"] for o in outages)),
+            **{outcome: row[outcome] for outcome in OUTCOMES},
+            "success_rate": round(ok / total, 3),
+            "new": row["new"] or 0,
+            "fetched": row["fetched"] or 0,
+            "last_ok": row["last_ok"],
+            "avg_seconds_between_ok": (
+                round((row["last_ok"] - row["first_ok"]) / (ok - 1), 1) if ok > 1 else None
+            ),
+            "max_seconds_without_ok": round(
+                max(longest, *(end - start for start, end in gaps))
+            ),
+            "down_seconds": round(sum(outage["seconds"] for outage in outages)),
             "outages": outages[-20:],
             "top_errors": sorted(errors.items(), key=lambda kv: -kv[1])[:5],
-            "last_error": last_error,
+            "last_error": dict(last_error) if last_error else None,
         }
 
     def _logged_before(self, source, moment):
