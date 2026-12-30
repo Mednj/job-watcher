@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from urllib.parse import urljoin
 
 import httpx
 import pytest
@@ -179,7 +180,7 @@ def test_publication_sort_controls_order_and_preserves_filters_on_mobile(page):
     page.add_init_script("window.setInterval = () => 0")
     # Leave the page first: a refresh it had already started must not be counted.
     address = page.url
-    page.goto("about:blank")
+    page.goto(urljoin(address, "/sw.js"))
     requested.clear()
     with page.expect_response(
         lambda answer: "/api/jobs?" in answer.url and "ready=1" not in answer.url
