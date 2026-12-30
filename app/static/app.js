@@ -621,7 +621,9 @@ async function refresh() {
   }
   state.refreshing = true;
   const view = state.feedView;
-  if (!state.status && state.token) Motion.showSkeleton();
+  // First screen: show the copy the server keeps prepared, then the current one.
+  const opening = !state.status;
+  if (opening && state.token) Motion.showSkeleton();
   try {
     // On phones the filters are folded: say when one is hiding offers.
     $("filters-toggle").classList.toggle("in-use", Boolean($("source-filter").value || $("posted-filter").value));
@@ -638,9 +640,10 @@ async function refresh() {
     else if (state.filter) params.set("status", state.filter);
     const query = searchText("job-query");
     if (query) params.set("q", query);
+    if (opening) params.set("ready", "1");
     let total = 0;
     const [status, jobs] = await Promise.all([
-      api("status"),
+      api(opening ? "status?ready=1" : "status"),
       api(`jobs?${params}`, {
         onResponse: (response) => {
           total = Number(response.headers.get("X-Total-Count")) || 0;
@@ -660,6 +663,7 @@ async function refresh() {
     renderJobs();
     // These offers answer an older tab or page: keep the cover for the next answer.
     if (view === state.feedView) Motion.revealContent();
+    if (opening) state.refreshPending = true;
     maybeAutoGuide();
     await refreshBans();
     await refreshPriority();
