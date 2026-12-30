@@ -85,7 +85,8 @@ class Store:
 
     def __init__(self, path: str, bootstrap_password="", telegram_token="", telegram_chat_id=""):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        self.db = sqlite3.connect(path, check_same_thread=False)
+        # The website and the scanner each have a Store; one may wait for the other's save.
+        self.db = sqlite3.connect(path, timeout=15, check_same_thread=False)
         self.path = path
         self._readers = Queue(maxsize=4)
         self.match_cache = {}
@@ -726,6 +727,17 @@ class Store:
         """
         self.db.execute(f"PRAGMA wal_autocheckpoint={self.WAL_SAFETY_PAGES}")
 
+    def wait_for_turn(self):
+        """Wait, in a worker thread, until nobody else is saving."""
+        db = sqlite3.connect(self.path, timeout=15)
+        try:
+            db.execute("BEGIN IMMEDIATE")
+            db.rollback()
+        except sqlite3.OperationalError:
+            pass  # Still busy: the save itself will wait or say so.
+        finally:
+            db.close()
+
     def checkpoint(self):
         """Copy the log on a connection of its own; saves and reads go on meanwhile."""
         if self.path == ":memory:":
@@ -995,6 +1007,12 @@ class Store:
         ).fetchone())
 
     def record_scan(self, search_id, config: SearchInput, jobs: list[Job], duration_ms: float):
+        with self.db:
+            # The website may change or delete a search meanwhile: it waits until the end.
+            self.db.execute("BEGIN IMMEDIATE")
+            return self._record_scan(search_id, config, jobs, duration_ms)
+
+    def _record_scan(self, search_id, config, jobs, duration_ms):
         current = self.search(search_id)
         # Ignore a result if its search was deleted, paused or changed while the request ran.
         if not current or not current["enabled"]:

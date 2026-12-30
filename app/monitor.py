@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import time
+from copy import copy
 from types import SimpleNamespace
 
 import httpx
@@ -83,6 +84,7 @@ class Monitor:
         self.telegram_client = httpx.AsyncClient(timeout=self.settings.http_timeout)
         self.telegram = Telegram(self.settings, self.telegram_client)
         self.running = True
+        self.oncall.topic()  # Created once, here rather than when a page asks for it.
         parsing.start()
         self.load_workday_facets()
         self.stagger_workday_boards()
@@ -93,7 +95,6 @@ class Monitor:
         self.tasks.append(asyncio.create_task(self.delivery_loop()))
         self.store.checkpoint_elsewhere()
         self.tasks.append(asyncio.create_task(self.checkpoint_loop()))
-        self.tasks.append(asyncio.create_task(self.freezes.run()))
         self.tasks.append(asyncio.create_task(self.prepare_loop()))
         if self.settings.telegram_buttons:
             # A separate client so button polling can never queue behind or delay alerts.
@@ -101,6 +102,14 @@ class Monitor:
             self.tasks.append(asyncio.create_task(self.callback_loop()))
         if self.settings.health_alerts:
             self.tasks.append(asyncio.create_task(self.health_loop()))
+
+    def reading(self, store):
+        """This Monitor's live state for a page, with the page's own connection."""
+        view = copy(self)
+        view.store = store
+        view.oncall = copy(self.oncall)
+        view.oncall.monitor = view
+        return view
 
     async def stop(self):
         self.running = False
