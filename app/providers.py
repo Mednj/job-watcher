@@ -1,6 +1,5 @@
 """Additional public sources; access challenges are failures, never empty scans."""
 
-import asyncio
 import re
 from urllib.parse import urlencode
 
@@ -10,6 +9,7 @@ from bs4 import BeautifulSoup
 from app.employer_catalog import EMPLOYERS
 from app.locations import is_french_location
 from app.models import Job, SearchInput, normalize
+from app.parsing import parse
 from app.sources import PageJobs, SourceError
 
 FRANCE_TRAVAIL_PAGE = 20
@@ -176,7 +176,7 @@ async def fetch_extended(client, search: SearchInput, offset: int = 0):
         except ValueError:
             raise SourceError("Welcome to the Jungle returned an invalid search response") from None
     else:
-        jobs = await asyncio.to_thread(
+        jobs = await parse(
             parse_francetravail, response.content.decode("utf-8", errors="replace")
         )
     matching = [

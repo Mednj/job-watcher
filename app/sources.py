@@ -1,4 +1,3 @@
-import asyncio
 import contextvars
 import re
 import time
@@ -202,7 +201,9 @@ async def fetch_jobs(client: httpx.AsyncClient, search: SearchInput, offset: int
     # HTTPX honors charset declarations; both live sources currently return UTF-8 HTML.
     html = response.content.decode("utf-8", errors="replace")
     parser = parse_linkedin if search.source == "linkedin" else parse_hellowork
-    jobs = await asyncio.to_thread(parser, html)
+    from app.parsing import parse  # It raises this module's SourceError.
+
+    jobs = await parse(parser, html)
     if search.source == "linkedin":
         # Guest result pages hold up to 10 cards and are addressed by card offset.
         has_more, next_offset = len(jobs) >= 10, offset + len(jobs)

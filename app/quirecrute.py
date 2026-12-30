@@ -1,6 +1,5 @@
 """QuiRecrute public search adapter for permission-authorized installations."""
 
-import asyncio
 import re
 
 import httpx
@@ -8,6 +7,7 @@ from bs4 import BeautifulSoup
 
 from app.locations import is_french_location
 from app.models import Job, normalize
+from app.parsing import parse
 from app.sources import SourceError, restriction_delay
 
 ORIGIN = "https://quirecrute.fr"
@@ -100,7 +100,7 @@ async def fetch_quirecrute(client, search):
         )
     if response.status_code != 200:
         raise SourceError(f"QuiRecrute returned HTTP {response.status_code}")
-    jobs = await asyncio.to_thread(
+    jobs = await parse(
         parse_quirecrute, response.content.decode("utf-8", errors="replace")
     )
     return [

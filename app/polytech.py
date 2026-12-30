@@ -1,12 +1,12 @@
 """Public Career Polytech search, using the same endpoint as its offer list."""
 
-import asyncio
 import re
 
 import httpx
 from bs4 import BeautifulSoup
 
 from app.models import Job, normalize
+from app.parsing import parse
 from app.sources import SourceError, restriction_delay
 
 ORIGIN = "https://career.polytech.network"
@@ -112,7 +112,7 @@ async def fetch_polytech(client, search):
         payload = response.json()
     except ValueError:
         raise SourceError("Career Polytech returned an invalid search response") from None
-    jobs = await asyncio.to_thread(parse_polytech, payload)
+    jobs = await parse(parse_polytech, payload)
     return [
         job
         for job in jobs
