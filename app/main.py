@@ -5,7 +5,7 @@ import json
 import logging
 import time
 from contextlib import asynccontextmanager
-from copy import copy
+from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import ValidationError
 
 from app import activity, diagnosis, insights, mailer
+from app.background import Background, Notes
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
 from app.health import source_issues
@@ -171,22 +172,31 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         if now - last_touch.get(user_id, 0) < 60:
             return
         last_touch[user_id] = now
-        try:
-            activity.touch(request.app.state.store.db, user_id, settings.timezone, now)
-        except Exception:
-            logger.exception("Could not record presence")
+        request.app.state.notes.add(activity.touch, user_id, settings.timezone, now)
 
     @asynccontextmanager
     async def lifespan(app):
-        app.state.store = Store(
-            settings.database,
-            settings.access_token,
-            settings.telegram_token,
-            settings.telegram_chat_id,
-        )
-        app.state.monitor = Monitor(app.state.store, settings)
+        def open_store():
+            return Store(
+                settings.database,
+                settings.access_token,
+                settings.telegram_token,
+                settings.telegram_chat_id,
+            )
+
+        app.state.store = store = open_store()
+        # The scanner saves on a connection of its own, in a thread of its own.
+        scanner_store = open_store() if run_monitor else store
+        app.state.monitor = monitor = Monitor(scanner_store, settings)
+        app.state.background = background = Background(monitor)
+        app.state.notes = Notes(store, apart=run_monitor)
+        watch = None
         if run_monitor:
-            await app.state.monitor.start()
+            store.checkpoint_elsewhere()
+            await background.start()
+            # Watches this loop, the website's; events are saved by the scanner's side.
+            monitor.freezes.publish = partial(background.call, monitor.health.publish)
+            watch = asyncio.create_task(monitor.freezes.run())
         try:
             if remote_mcp is None:
                 yield
@@ -195,7 +205,10 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                     yield
         finally:
             if run_monitor:
-                await app.state.monitor.stop()
+                watch.cancel()
+                await background.stop()
+                scanner_store.close()
+            app.state.notes.close()
             if remote_mcp is not None:
                 remote_mcp.store.close()
             app.state.store.close()
@@ -225,19 +238,12 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                     request.state.automation = automation
                     if automation:
                         # Not a visit by the person: counted apart from their own activity.
-                        try:
-                            activity.automation_call(request.app.state.store.db, user["id"])
-                        except Exception:
-                            logger.exception("Could not record automation usage")
+                        request.app.state.notes.add(activity.automation_call, user["id"])
                     elif request.headers.get("user-agent", "").startswith("job-watcher-mcp"):
                         # Requests the MCP server makes for an AI assistant (Claude...).
-                        try:
-                            activity.mcp_call(
-                                request.app.state.store.db, user["id"], request.url.path,
-                                settings.timezone,
-                            )
-                        except Exception:
-                            logger.exception("Could not record MCP usage")
+                        request.app.state.notes.add(
+                            activity.mcp_call, user["id"], request.url.path, settings.timezone
+                        )
                     else:
                         touch(request, user["id"])
                 elif not settings.access_token:
@@ -266,6 +272,10 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                     return JSONResponse(
                         {"detail": "Cross-origin writes are not allowed"}, status_code=403
                     )
+        if run_monitor and request.method not in ("GET", "HEAD", "OPTIONS"):
+            # This request will probably save something. If the scanner is saving, only
+            # this request waits, not every page.
+            await run_in_threadpool(request.app.state.store.wait_for_turn)
         start = time.perf_counter()
         response = await call_next(request)
         if request.method == "GET" and request.url.path.startswith("/api/"):
@@ -323,8 +333,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return JSONResponse(await in_reader(dashboard_status, request.state.user))
 
     def dashboard_status(store, user):
-        monitor = copy(app.state.monitor)
-        monitor.store = store
+        monitor = app.state.monitor.reading(store)
         user_id = user["id"]
         searches = store.searches(user_id)
         for search in searches:
@@ -541,7 +550,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         """Paging setup for the administrator: ntfy topic, open pages, diagnosis."""
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
-        return request.app.state.monitor.oncall.status()
+        return request.app.state.monitor.reading(request.app.state.store).oncall.status()
 
     @app.post("/api/admin/oncall/diagnosis")
     async def oncall_diagnosis_switch(request: Request, body: DiagnosisSwitch):
@@ -550,13 +559,13 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             raise HTTPException(403, "Administrator access required")
         monitor = request.app.state.monitor
         diagnosis.set_admin_switch(request.app.state.store, body.enabled)
-        await monitor.health.publish({
+        await request.app.state.background.call(monitor.health.publish, {
             "kind": "diagnosis_switch", "severity": "info", "source": None,
             "title": "Claude analysis turned " + ("on" if body.enabled else "off"),
             "detail": f"Changed by {request.state.user['username']} on the Monitoring page.",
             "data": {"enabled": body.enabled},
         })
-        return monitor.oncall.status()
+        return monitor.reading(request.app.state.store).oncall.status()
 
     @app.post("/api/admin/oncall/test")
     async def oncall_test(request: Request):
@@ -566,7 +575,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         oncall = request.app.state.monitor.oncall
         if not oncall.settings.paging:
             raise HTTPException(409, "Paging is switched off (PAGING=off)")
-        if not await oncall.test_page():
+        if not await request.app.state.background.call(oncall.test_page):
             raise HTTPException(502, "ntfy did not accept the test page")
         return {"ok": True, "detail": "Test page sent"}
 
@@ -1031,8 +1040,9 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                 ),
                 monitor.telegram_client,
             )
-            await personal_bot.send(
-                "<b>Job Watcher is connected.</b>\nNew job alerts will arrive here."
+            await request.app.state.background.call(
+                personal_bot.send,
+                "<b>Job Watcher is connected.</b>\nNew job alerts will arrive here.",
             )
         except DeliveryError as exc:
             raise HTTPException(502, str(exc)) from None
@@ -1041,7 +1051,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
     @app.post("/api/telegram/retry")
     async def retry_telegram(request: Request):
         request.app.state.store.retry_failed(request.state.user["id"])
-        request.app.state.monitor.wake_delivery.set()
+        request.app.state.background.wake_delivery()
         return {"ok": True}
 
     if settings.mcp_public_url:

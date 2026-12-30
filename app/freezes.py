@@ -1,12 +1,13 @@
 """Notice when the whole service stops answering, and what it was doing.
 
-Every page, the scanner and the alerts share one event loop. If one step keeps it busy,
-everything waits, and nothing shows it afterwards. A small thread watches the loop and
-notes the code it was running; the Monitoring page then says so. It also names the page
-data that took long to answer, which can happen without a freeze.
+All pages share one event loop. If one step keeps it busy, every page waits, and nothing
+shows it afterwards. A small thread watches the loop and notes the code it was running; the
+Monitoring page then says so. It also names the page data that took long to answer, which
+can happen without a freeze.
 """
 
 import asyncio
+import logging
 import sys
 import threading
 import time
@@ -14,6 +15,7 @@ import traceback
 from collections import Counter
 from pathlib import Path
 
+logger = logging.getLogger(__name__)
 APP = str(Path(__file__).parent)
 FREEZE_SECONDS = 1.5
 BEAT_SECONDS = 0.25
@@ -47,14 +49,25 @@ class FreezeWatch:
         threading.Thread(
             target=self._watch, args=(loop_thread,), name="freeze-watch", daemon=True
         ).start()
+        reporting = None
         try:
             while True:
                 await asyncio.sleep(BEAT_SECONDS)
                 self.beat = time.monotonic()
-                await self._report()
-                await self._report_slow()
+                # Saving an event can take long too: the beat goes on meanwhile.
+                if reporting is None or reporting.done():
+                    reporting = asyncio.create_task(self._report_all())
         finally:
             self.stopped.set()
+            if reporting:
+                reporting.cancel()
+
+    async def _report_all(self):
+        try:
+            await self._report()
+            await self._report_slow()
+        except Exception:
+            logger.exception("Could not report a freeze")
 
     def _watch(self, loop_thread):
         places, seen, longest = Counter(), None, 0
