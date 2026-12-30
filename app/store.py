@@ -66,6 +66,8 @@ class Store:
     # The feed asks this for every offer on each refresh. The answer depends only on its
     # three arguments, so it is remembered under a short digest instead of the full texts.
     MATCH_CACHE_SIZE = 50_000
+    # About 64 MB of log: only reached if checkpoint() no longer runs.
+    WAL_SAFETY_PAGES = 16_000
 
     def _matches_internship_search(self, payload, config, priority="[]"):
         key = blake2b(
@@ -712,6 +714,25 @@ class Store:
             except Full:
                 view.db.close()
 
+    def checkpoint_elsewhere(self):
+        """Leave copying the write-ahead log into the database file to checkpoint().
+
+        SQLite does it inside an ordinary save once 1,000 pages wait. On the server's
+        disk that can take seconds, and here it would stop the website meanwhile.
+        """
+        self.db.execute(f"PRAGMA wal_autocheckpoint={self.WAL_SAFETY_PAGES}")
+
+    def checkpoint(self):
+        """Copy the log on a connection of its own; saves and reads go on meanwhile."""
+        if self.path == ":memory:":
+            return
+        db = sqlite3.connect(self.path, timeout=5)
+        try:
+            for _ in range(2):  # The second pass takes what was saved during the first.
+                db.execute("PRAGMA wal_checkpoint(PASSIVE)").fetchall()
+        finally:
+            db.close()
+
     def close(self):
         while not self._readers.empty():
             self._readers.get_nowait().db.close()
@@ -1157,7 +1178,10 @@ class Store:
         with self.db:
             self.db.executemany(
                 "INSERT INTO search_seen VALUES (?,?,?,?) ON CONFLICT(search_id,source,job_key) "
-                "DO UPDATE SET seen_at=excluded.seen_at",
+                # Once a day is enough for a 14-day memory, and saves nearly every write:
+                # the same offers are listed again at each check.
+                "DO UPDATE SET seen_at=excluded.seen_at "
+                "WHERE excluded.seen_at-search_seen.seen_at>=86400",
                 [(search_id, source, key, now) for key in keys],
             )
             self.db.execute(
