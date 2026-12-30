@@ -505,9 +505,11 @@ const Charts = (() => {
       : '<li class="viz-none">No check in this moment. Boards are visited in turns.</li>';
   }
 
-  let request = 0;
+  let request = 0, ready = false;
   async function loadChecks() {
     const mine = ++request;
+    const prepared = ready ? "&ready=1" : "";
+    ready = false;
     const params = new URLSearchParams({ limit: slice ? "100" : "12" });
     if (board) params.set("source", board);
     if (slice) {
@@ -516,7 +518,7 @@ const Charts = (() => {
     }
     const asked = hours;
     const [nextTimeline, nextLog] = await Promise.all([
-      api(`admin/checks-timeline?hours=${asked}`),
+      api(`admin/checks-timeline?hours=${asked}${prepared}`),
       api(`admin/checks-log?${params}`),
     ]);
     if (mine !== request) return;
@@ -538,6 +540,12 @@ const Charts = (() => {
     $("monitoring-viz").classList.remove("waiting");
   }
   const runMonitoring = live("monitoring", loadChecks);
+  // Opening the page shows the server's prepared copy at once, then the current one.
+  async function openMonitoring(prepared) {
+    ready = Boolean(prepared);
+    await runMonitoring();
+    if (prepared) await runMonitoring();
+  }
   function reloadMonitoring() {
     request++;
     $("monitoring-viz").classList.add("waiting");
@@ -928,5 +936,5 @@ const Charts = (() => {
     drawActivity();
   });
 
-  return { openMonitoring: runMonitoring, openActivity: runActivity, accountDays };
+  return { openMonitoring, openActivity: runActivity, accountDays };
 })();

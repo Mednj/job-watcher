@@ -16,6 +16,7 @@ from app.health import HealthReporter
 from app.models import SOURCES, SearchInput
 from app.oncall import OnCall
 from app.pacing import recovered, restricted
+from app.prepared import Prepared
 from app.sources import (
     LINKEDIN_COMPLETE_WINDOW,
     LINKEDIN_FIRST_BACKOFF,
@@ -60,6 +61,8 @@ class Monitor:
         self.telegram_gate = {}
         self.health = HealthReporter(self)
         self.oncall = OnCall(self)
+        self.freezes = FreezeWatch(self.health.publish)
+        self.prepared = Prepared(store)
         self.source_tasks = {}
         self.sleep = asyncio.sleep
         self.last_sweep = {}
@@ -90,7 +93,8 @@ class Monitor:
         self.tasks.append(asyncio.create_task(self.delivery_loop()))
         self.store.checkpoint_elsewhere()
         self.tasks.append(asyncio.create_task(self.checkpoint_loop()))
-        self.tasks.append(asyncio.create_task(FreezeWatch(self.health.publish).run()))
+        self.tasks.append(asyncio.create_task(self.freezes.run()))
+        self.tasks.append(asyncio.create_task(self.prepare_loop()))
         if self.settings.telegram_buttons:
             # A separate client so button polling can never queue behind or delay alerts.
             self.callback_client = httpx.AsyncClient(timeout=10)
@@ -752,6 +756,16 @@ class Monitor:
                 await asyncio.to_thread(self.store.checkpoint)
             except Exception:
                 logger.exception("Database checkpoint failed; it will be tried again")
+
+    async def prepare_loop(self):
+        while True:
+            pause = 60
+            try:
+                spent, pause = await asyncio.to_thread(self.prepared.prepare)
+                self.freezes.answered("Monitoring reports, in the background", spent)
+            except Exception:
+                logger.exception("Monitoring reports could not be prepared; trying again")
+            await asyncio.sleep(pause)
 
     async def health_loop(self):
         while True:
