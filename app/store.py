@@ -68,6 +68,8 @@ class Store:
     MATCH_CACHE_SIZE = 50_000
     # About 64 MB of log: only reached if checkpoint() no longer runs.
     WAL_SAFETY_PAGES = 16_000
+    # An unchanged offer still listed by its board is saved again this often.
+    RESAVE_SECONDS = 600
 
     def _matches_internship_search(self, payload, config, priority="[]"):
         key = blake2b(
@@ -93,6 +95,8 @@ class Store:
         # crash of the app loses nothing; a power cut can lose the last moments, never
         # corrupt the file. Each flush takes about 65 ms on the server.
         self.db.execute("PRAGMA synchronous=NORMAL")
+        # 64 MB kept in memory (2 MB by default), so that saving rarely waits for the disk.
+        self.db.execute("PRAGMA cache_size=-65536")
         self.db.execute("PRAGMA foreign_keys=ON")
         # `jobs` is shared across accounts, so it is safe to copy its legacy delivery
         # state to admin only when upgrading a pre-account database. Detect that
@@ -1015,18 +1019,28 @@ class Store:
         alerts_on = current["telegram_alerts"]
         with self.db:
             for job in jobs:
+                payload = json.dumps(job.to_dict(), ensure_ascii=False)
                 self.db.execute(
                     "INSERT OR IGNORE INTO jobs(key,source,payload,first_seen,last_seen,status,"
                     "fingerprint) VALUES (?,?,?,?,?,?,?)",
                     (
                         job.key,
                         job.source,
-                        json.dumps(job.to_dict(), ensure_ascii=False),
+                        payload,
                         now,
                         now,
                         "pending",
                         fingerprint(job.title, job.company, job.location),
                     ),
+                )
+                # Every check lists the same offers again. Saving each one each time kept
+                # the server's disk busy enough to freeze the website for seconds.
+                known = self.db.execute(
+                    "SELECT payload,last_seen FROM jobs WHERE key=?", (job.key,)
+                ).fetchone()
+                refresh = (
+                    known["payload"] != payload
+                    or now - known["last_seen"] >= self.RESAVE_SECONDS
                 )
                 # Alert and application state belongs to a user, even when the listing
                 # itself was already found by another user's search.
@@ -1085,19 +1099,26 @@ class Store:
                             "AND job_key=? AND match_tier='possible'",
                             (current["user_id"], job.key),
                         )
+                    # "Published 5 min ago" counts from last_seen, so an account's copy is
+                    # never older than the saved text it is shown with.
                     self.db.execute(
-                        "UPDATE user_job_state SET last_seen=? WHERE user_id=? AND job_key=?",
-                        (now, current["user_id"], job.key),
+                        "UPDATE user_job_state SET last_seen=? WHERE user_id=? AND job_key=? "
+                        "AND last_seen<?",
+                        (
+                            now, current["user_id"], job.key,
+                            now if refresh else known["last_seen"],
+                        ),
                     )
-                self.db.execute(
-                    "UPDATE jobs SET last_seen=?,payload=?,fingerprint=? WHERE key=?",
-                    (
-                        now,
-                        json.dumps(job.to_dict(), ensure_ascii=False),
-                        fingerprint(job.title, job.company, job.location),
-                        job.key,
-                    ),
-                )
+                if refresh:
+                    self.db.execute(
+                        "UPDATE jobs SET last_seen=?,payload=?,fingerprint=? WHERE key=?",
+                        (
+                            now,
+                            payload,
+                            fingerprint(job.title, job.company, job.location),
+                            job.key,
+                        ),
+                    )
                 self.db.execute(
                     "INSERT OR IGNORE INTO search_jobs VALUES (?,?)", (search_id, job.key)
                 )
