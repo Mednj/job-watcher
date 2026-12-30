@@ -11,6 +11,7 @@ from app.checklog import classify
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
 from app.employers import SHARED_KINDS, WORKDAY_FACETS, employer_accepts, shares_query
+from app.freezes import FreezeWatch
 from app.health import HealthReporter
 from app.models import SOURCES, SearchInput
 from app.oncall import OnCall
@@ -41,6 +42,7 @@ logger = logging.getLogger(__name__)
 # Every Workday board is hosted by the same company, which limits them together. After a
 # restart they are all due at once, so their first checks are spread out.
 WORKDAY_START_STAGGER_SECONDS = 15
+CHECKPOINT_SECONDS = 15
 
 
 class Monitor:
@@ -86,6 +88,9 @@ class Monitor:
         }
         self.tasks = list(self.source_tasks.values())
         self.tasks.append(asyncio.create_task(self.delivery_loop()))
+        self.store.checkpoint_elsewhere()
+        self.tasks.append(asyncio.create_task(self.checkpoint_loop()))
+        self.tasks.append(asyncio.create_task(FreezeWatch(self.health.publish).run()))
         if self.settings.telegram_buttons:
             # A separate client so button polling can never queue behind or delay alerts.
             self.callback_client = httpx.AsyncClient(timeout=10)
@@ -739,6 +744,14 @@ class Monitor:
         self.tasks = [new if task is old else task for task in self.tasks]
         logger.warning("Restarted source worker; source=%s", source)
         return True
+
+    async def checkpoint_loop(self):
+        while True:
+            await asyncio.sleep(CHECKPOINT_SECONDS)
+            try:
+                await asyncio.to_thread(self.store.checkpoint)
+            except Exception:
+                logger.exception("Database checkpoint failed; it will be tried again")
 
     async def health_loop(self):
         while True:

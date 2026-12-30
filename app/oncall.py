@@ -205,8 +205,11 @@ class OnCall:
                 continue
             limit = self.page_after(source)
             last_ok = db.execute(
-                "SELECT MAX(at) FROM source_checks WHERE source=? AND outcome='ok'", (source,)
-            ).fetchone()[0] or 0
+                # Newest first: stops at the first success instead of reading the week.
+                "SELECT at FROM source_checks WHERE source=? AND outcome='ok' "
+                "ORDER BY at DESC LIMIT 1", (source,)
+            ).fetchone()
+            last_ok = last_ok[0] if last_ok else 0
             # A restart gives a source a fresh start, but it does not repair one that was
             # already down: only a successful check ends an open incident.
             known = incidents.get(f"source:{source}")

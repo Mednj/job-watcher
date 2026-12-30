@@ -1,0 +1,83 @@
+"""Notice when the whole service stops answering, and what it was doing.
+
+Every page, the scanner and the alerts share one event loop. If one step keeps it busy,
+everything waits, and nothing shows it afterwards. A small thread watches the loop and
+notes the code it was running; the Monitoring page then says so.
+"""
+
+import asyncio
+import sys
+import threading
+import time
+import traceback
+from collections import Counter
+from pathlib import Path
+
+APP = str(Path(__file__).parent)
+FREEZE_SECONDS = 1.5
+BEAT_SECONDS = 0.25
+# At most one event per this long; it counts the freezes since the previous one.
+REPORT_EVERY_SECONDS = 900
+
+
+def where(frame):
+    """The innermost steps of our own code, like "store.py:1160 mark_seen"."""
+    stack = traceback.extract_stack(frame)
+    ours = [step for step in stack if step.filename.startswith(APP)] or stack[-3:]
+    return " < ".join(
+        f"{Path(step.filename).name}:{step.lineno} {step.name}" for step in reversed(ours[-4:])
+    )
+
+
+class FreezeWatch:
+    def __init__(self, publish):
+        self.publish = publish
+        self.beat = time.monotonic()
+        self.stopped = threading.Event()
+        self.pending = []  # (seconds, place), filled by the thread, emptied by the loop.
+        self.last_report = None
+
+    async def run(self):
+        loop_thread = threading.get_ident()
+        self.beat = time.monotonic()
+        threading.Thread(
+            target=self._watch, args=(loop_thread,), name="freeze-watch", daemon=True
+        ).start()
+        try:
+            while True:
+                await asyncio.sleep(BEAT_SECONDS)
+                self.beat = time.monotonic()
+                await self._report()
+        finally:
+            self.stopped.set()
+
+    def _watch(self, loop_thread):
+        places, seen, longest = Counter(), None, 0
+        while not self.stopped.wait(BEAT_SECONDS):
+            beat = self.beat
+            if seen is not None and beat != seen:
+                self.pending.append((longest, places.most_common(1)[0][0]))
+                places, seen, longest = Counter(), None, 0
+            late = time.monotonic() - beat
+            if late >= FREEZE_SECONDS:
+                seen, longest = beat, late
+                frame = sys._current_frames().get(loop_thread)
+                places[where(frame) if frame else "unknown"] += 1
+
+    async def _report(self):
+        now = time.monotonic()
+        if not self.pending or (
+            self.last_report is not None and now - self.last_report < REPORT_EVERY_SECONDS
+        ):
+            return
+        freezes, self.pending = self.pending, []
+        self.last_report = now
+        seconds, place = max(freezes)
+        await self.publish({
+            "kind": "service_froze",
+            "severity": "warning",
+            "source": None,
+            "title": f"The website stopped answering for {seconds:.1f} s",
+            "detail": f"It was busy in: {place}. Freezes since the last report: {len(freezes)}.",
+            "data": {"seconds": round(seconds, 1), "place": place, "count": len(freezes)},
+        })
