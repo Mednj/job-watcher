@@ -48,6 +48,7 @@ from app.models import (
 )
 from app.monitor import Monitor
 from app.performance import source_performance
+from app.prepared import Openings
 from app.preview import preview
 from app.providers import UNAVAILABLE
 from app.publication import publication_is_precise
@@ -56,6 +57,8 @@ from app.telegram import DeliveryError, Telegram, detect_chats
 
 STATIC = Path(__file__).parent / "static"
 RESET_LINK_SECONDS = 3600
+# Offers on the first page (JOBS_PER_PAGE in app.js).
+FIRST_PAGE = 50
 # Reachable without a session.
 PUBLIC_API = (
     "/api/auth/login", "/api/auth/register", "/api/auth/forgot-password",
@@ -190,13 +193,27 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         app.state.monitor = monitor = Monitor(scanner_store, settings)
         app.state.background = background = Background(monitor)
         app.state.notes = Notes(store, apart=run_monitor)
-        watch = None
+        app.state.openings = openings = Openings(store, first_screen)
+
+        async def keep_ready():
+            while True:
+                pause = 60
+                try:
+                    spent, pause = await asyncio.to_thread(openings.prepare)
+                    monitor.freezes.answered("First screens, in the background", spent)
+                except Exception:
+                    logger.exception("First screens could not be prepared; trying again")
+                await asyncio.sleep(pause)
+
+        tasks = []
         if run_monitor:
             store.checkpoint_elsewhere()
             await background.start()
             # Watches this loop, the website's; events are saved by the scanner's side.
             monitor.freezes.publish = partial(background.call, monitor.health.publish)
-            watch = asyncio.create_task(monitor.freezes.run())
+            tasks = [
+                asyncio.create_task(monitor.freezes.run()), asyncio.create_task(keep_ready())
+            ]
         try:
             if remote_mcp is None:
                 yield
@@ -205,7 +222,9 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                     yield
         finally:
             if run_monitor:
-                watch.cancel()
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
                 await background.stop()
                 scanner_store.close()
             app.state.notes.close()
@@ -278,6 +297,10 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             await run_in_threadpool(request.app.state.store.wait_for_turn)
         start = time.perf_counter()
         response = await call_next(request)
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            user = getattr(request.state, "user", None)
+            if user:
+                request.app.state.openings.changed(user["id"])
         if request.method == "GET" and request.url.path.startswith("/api/"):
             # The route, without names or numbers of a person's data.
             route = request.scope.get("route")
@@ -329,8 +352,26 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return await run_in_threadpool(run)
 
     @app.get("/api/status")
-    async def status(request: Request):
+    async def status(request: Request, ready: bool = False):
+        """`ready=1` accepts the copy prepared in the last minutes, answered at once."""
+        screen = ready and request.app.state.openings.get(request.state.user["id"])
+        if screen:
+            return JSONResponse(screen["status"])
         return JSONResponse(await in_reader(dashboard_status, request.state.user))
+
+    def offers_page(store, owner, *args, **kwargs):
+        """One page of offers as the site shows them, and the total for its filters."""
+        jobs, total = store.jobs(*args, with_total=True, **kwargs)
+        names = store.job_search_names(owner, [job["key"] for job in jobs])
+        for job in jobs:
+            job.pop("user_id", None)
+            job["matched_searches"] = names.get(job["key"], [])
+            job["publication_precise"] = publication_is_precise(job, job["last_seen"])
+        return jobs, total
+
+    def first_screen(store, user):
+        jobs, total = offers_page(store, user["id"], FIRST_PAGE, user_id=user["id"])
+        return {"status": dashboard_status(store, user), "jobs": jobs, "total": total}
 
     def dashboard_status(store, user):
         monitor = app.state.monitor.reading(store)
@@ -380,29 +421,31 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         opened: bool = False,
         offset: int = Query(default=0, ge=0),
         posted: Literal["5h", "24h", "week"] | None = None,
+        ready: bool = False,
     ):
         user_id = request.state.user["id"]
+        plain = not (source or status or q or include_unmatched or opened or offset or posted)
+        if ready and plain and limit == FIRST_PAGE and sort == "discovered_desc":
+            screen = request.app.state.openings.get(user_id)
+            if screen:
+                return JSONResponse(
+                    screen["jobs"], headers={"X-Total-Count": str(screen["total"])}
+                )
         window = {"5h": 5 * 3600, "24h": 86400, "week": 7 * 86400}
         posted_after = time.time() - window[posted] if posted else None
 
         def read(store):
-            jobs, total = store.jobs(
-                limit, source, status, q, user_id, include_unmatched, sort,
+            return offers_page(
+                store, user_id, limit, source, status, q, user_id, include_unmatched, sort,
                 opened_not_applied=opened, offset=offset, posted_after=posted_after,
-                with_total=True,
             )
-            return jobs, total, store.job_search_names(user_id, [job["key"] for job in jobs])
 
-        jobs, total, names = await in_reader(read)
+        jobs, total = await in_reader(read)
         # Numbered pages: the body stays a plain list (MCP and older clients read it);
         # the total for the same filters travels in a header.
         response.headers["X-Total-Count"] = str(total)
         if q and q.strip():
             track(request, "feed_query", {"query": q.strip(), "results": len(jobs)})
-        for job in jobs:
-            job.pop("user_id", None)
-            job["matched_searches"] = names.get(job["key"], [])
-            job["publication_precise"] = publication_is_precise(job, job["last_seen"])
         return jobs
 
     @app.post("/api/auth/login")
