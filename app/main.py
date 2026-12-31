@@ -692,8 +692,13 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         hours: int = Query(default=96, ge=1, le=24 * 180),
         limit: int = Query(default=200, ge=1, le=2000),
         before: float | None = Query(default=None, ge=0),
+        report: int | None = Query(default=None, ge=1, le=24 * 7),
     ):
-        """One source: summary, hourly totals and the latest individual checks."""
+        """One source: summary, hourly totals and the latest individual checks.
+
+        `report=24` takes the summary from the 24 h report of all sources, which the
+        Monitoring page has just shown. Reading one busy source again takes many seconds.
+        """
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
         if source not in SOURCES:
@@ -701,7 +706,11 @@ def create_app(settings: Settings | None = None, run_monitor=True):
 
         def read(store):
             checks = store.checks
-            summary = checks.summary(min(hours, 24 * 7), sources=[source])["sources"]
+            if report:
+                sources = request.app.state.monitor.prepared.summary(report, True)["sources"]
+                summary = [item for item in sources if item["source"] == source]
+            else:
+                summary = checks.summary(min(hours, 24 * 7), sources=[source])["sources"]
             return {
                 "source": source,
                 "summary": summary[0] if summary else None,
