@@ -1,9 +1,11 @@
 """The scanner's saves and the website's pages do not wait for each other."""
 
+import ast
 import asyncio
 import sqlite3
 import threading
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -75,6 +77,73 @@ def test_only_the_request_that_saves_waits_for_the_scanner(running):
     db.close()
     saving.join(5)
     assert not saving.is_alive()
+
+
+EDIT = {"name": "Edited", "keywords": "python", "sources": ["wttj"]}
+SAVES = [
+    ("PUT", "/api/searches/{search}", EDIT),
+    ("PUT", "/api/searches/{search}/telegram", {"enabled": False}),
+    ("POST", "/api/searches/{search}/check", None),
+    ("PATCH", "/api/jobs/wttj:1/application", {"applied": True}),
+    ("POST", "/api/jobs/wttj:1/opened", None),
+    ("POST", "/api/applications/wttj:1", {}),
+    ("POST", "/api/priority-companies", {"name": "Example"}),
+    ("POST", "/api/recruiter-bans", {"name": "Example"}),
+    ("PUT", "/api/telegram/settings", {"bot_token": "123456:" + "a" * 35, "chat_id": "1"}),
+    ("POST", "/api/automation-key", None),
+    ("POST", "/api/admin/oncall/diagnosis", {"enabled": False}),
+    ("POST", "/api/auth/login", {"username": "admin", "password": "test"}),
+]
+
+
+@pytest.mark.parametrize("method,path,body", SAVES, ids=[f"{m} {p}" for m, p, _ in SAVES])
+def test_pages_answer_while_the_website_is_stuck_in_a_save(running, method, path, body):
+    app, client, headers = running
+    store = app.state.store
+    config = SearchInput(name="A", keywords="java", sources=["wttj"])
+    search = store.add_search(config)["id"]
+    job = Job("wttj", "1", "Java", "X", "Paris", "https://x.test")
+    store.record_scan(search, config.for_source("wttj"), [job], 1)
+    if "/applications/" in path:
+        store.set_applied("wttj:1", True)
+    client.get("/api/status", headers=headers)
+    stuck, disk_answers = threading.Event(), threading.Event()
+
+    def trace(statement):
+        if statement == "COMMIT":
+            stuck.set()
+            disk_answers.wait(10)
+
+    store.db.set_trace_callback(trace)
+    answers = []
+    saving = threading.Thread(target=lambda: answers.append(client.request(
+        method, path.format(search=search), headers=headers, json=body)))
+    saving.start()
+    try:
+        assert stuck.wait(5)
+        start = time.perf_counter()
+        for page in ("status", "jobs", "users", "applications", "telegram/settings", "mcp"):
+            assert client.get("/api/" + page, headers=headers).status_code == 200
+        assert time.perf_counter() - start < 3
+        assert not answers
+    finally:
+        disk_answers.set()
+        saving.join(10)
+    assert answers[0].status_code < 300, answers[0].text
+
+
+def test_no_route_uses_the_database_on_the_websites_loop():
+    """Routes that save or read are plain functions, or hand it to a worker thread."""
+    source = Path(main.__file__).read_text(encoding="utf-8")
+    routes = [
+        node for node in ast.walk(ast.parse(source)) if isinstance(node, ast.AsyncFunctionDef)
+    ]
+    direct = [
+        route.name for route in routes
+        if route.name != "lifespan" and "state.store" in ast.get_source_segment(source, route)
+        and route.name != "in_reader"
+    ]
+    assert direct == []
 
 
 def test_website_actions_reach_the_scanner(running):

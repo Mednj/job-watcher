@@ -86,7 +86,7 @@ class Store:
     def __init__(self, path: str, bootstrap_password="", telegram_token="", telegram_chat_id=""):
         Path(path).parent.mkdir(parents=True, exist_ok=True)
         # The website and the scanner each have a Store; one may wait for the other's save.
-        self.db = sqlite3.connect(path, timeout=15, check_same_thread=False)
+        self.db = sqlite3.connect(path, timeout=30, check_same_thread=False)
         self.path = path
         self._readers = Queue(maxsize=4)
         self.match_cache = {}
@@ -433,12 +433,9 @@ class Store:
         ).fetchone()
         if not row:
             return None
-        user, now = dict(row), time.time()
-        if now - (user.pop("key_used") or 0) >= 60:
-            with self.db:
-                self.db.execute(
-                    "UPDATE automation_keys SET last_used=? WHERE user_id=?", (now, user["id"])
-                )
+        user = dict(row)
+        # Its last use is worth saving again: at most once a minute, by the caller.
+        user["key_due"] = time.time() - (user.pop("key_used") or 0) >= 60
         return user
 
     def revoke_automation_key(self, user_id):
@@ -726,17 +723,6 @@ class Store:
         disk that can take seconds, and here it would stop the website meanwhile.
         """
         self.db.execute(f"PRAGMA wal_autocheckpoint={self.WAL_SAFETY_PAGES}")
-
-    def wait_for_turn(self):
-        """Wait, in a worker thread, until nobody else is saving."""
-        db = sqlite3.connect(self.path, timeout=15)
-        try:
-            db.execute("BEGIN IMMEDIATE")
-            db.rollback()
-        except sqlite3.OperationalError:
-            pass  # Still busy: the save itself will wait or say so.
-        finally:
-            db.close()
 
     def checkpoint(self):
         """Copy the log on a connection of its own; saves and reads go on meanwhile."""
