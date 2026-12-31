@@ -25,6 +25,7 @@ from app.sources import (
     LINKEDIN_WINDOW,
     SourceError,
     feed_accepts,
+    feed_terms,
     fetch_jobs,
     linkedin_feed_query,
 )
@@ -257,8 +258,8 @@ class Monitor:
 
         One shared query serves them all; each search keeps only the listings its own
         keywords, contract, city and experience accept (feed_accepts). The query holds
-        at most `linkedin_merge_max` different terms; searches with the same keywords
-        and contract share one. Searches left out go first in the next round.
+        at most `linkedin_merge_max` terms, and a search needs none of its own when a
+        wider one finds its offers (feed_terms). Searches left out go first next round.
         """
         if not self.settings.linkedin_merge:
             return []
@@ -268,12 +269,12 @@ class Monitor:
             if s["source"] == "linkedin" and s["enabled"]
         ]
         group.sort(key=lambda s: (s["id"] != chosen["id"], s["next_check"], s["id"]))
-        terms, members = set(), []
+        terms, members = [], []
         for search in group:
-            term = (search["keywords"].strip().casefold(), search["contract"])
-            if term not in terms and len(terms) >= self.settings.linkedin_merge_max:
+            wider = feed_terms([*terms, SearchInput.model_validate(search)])
+            if len(wider) > self.settings.linkedin_merge_max:
                 continue
-            terms.add(term)
+            terms = wider
             members.append(search)
         return members
 
