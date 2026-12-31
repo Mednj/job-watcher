@@ -188,9 +188,9 @@ def test_single_search_url_still_uses_window():
 
 def test_budget_spreads_requests_evenly():
     settings = Settings()
-    assert settings.linkedin_budget == 2
+    assert settings.linkedin_budget == 1
     monitor = Monitor(Store(":memory:"), settings)
-    assert monitor.min_gap("linkedin") == 1800
+    assert monitor.min_gap("linkedin") == 3600
     assert Monitor(Store(":memory:"), Settings(linkedin_budget=60)).min_gap("linkedin") == 60
 
 
