@@ -79,3 +79,26 @@ def test_slow_requests_are_noted_by_route(tmp_path, monkeypatch):
         headers = {"authorization": "Bearer " + token}
         client.get("/api/admin/source-checks/wttj", headers=headers)
         assert list(app.state.monitor.freezes.slow) == ["/api/admin/source-checks/{source}"]
+
+
+def test_one_websites_details_reuse_the_report_already_shown(tmp_path, monkeypatch):
+    app = create_app(Settings(database=str(tmp_path / "one.sqlite3")), run_monitor=False)
+    with TestClient(app) as client:
+        store = app.state.store
+        headers = {"authorization": "Bearer " + store.create_session(1)}
+        store.checks.record("wttj", "ok")
+        store.checks.record("hellowork", "error", error="Timed out")
+        url = "/api/admin/source-checks/wttj"
+        current = client.get(url + "?hours=24", headers=headers).json()
+        app.state.monitor.prepared.prepare()
+
+        def no_reading(*_args, **_kwargs):
+            raise AssertionError("read the checks again")
+
+        monkeypatch.setattr(type(store.checks), "summary", no_reading)
+        detail = client.get(url + "?hours=96&report=24", headers=headers).json()
+        assert detail["summary"]["source"] == "wttj"
+        assert detail["summary"]["checks"] == current["summary"]["checks"] == 1
+        assert len(detail["checks"]) == 1 and detail["hourly"]
+        none = client.get("/api/admin/source-checks/linkedin?report=24", headers=headers).json()
+        assert none["summary"] is None and none["checks"] == []

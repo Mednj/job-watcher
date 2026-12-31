@@ -1092,7 +1092,9 @@ async function refreshChecks(ready = false) {
 async function showChecks(source) {
   checksSource = source;
   const hours = Math.max(96, checksHours);
-  const data = await api(`admin/source-checks/${encodeURIComponent(source)}?hours=${hours}&limit=60`);
+  // The same window as the table above it, whose report the server still has at hand.
+  const period = checksHours > 24 ? `${checksHours / 24} days` : `${checksHours} h`;
+  const data = await api(`admin/source-checks/${encodeURIComponent(source)}?hours=${hours}&limit=60&report=${checksHours}`);
   const s = data.summary;
   const outages = s?.outages?.length
     ? `<ul>${s.outages
@@ -1120,7 +1122,7 @@ async function showChecks(source) {
         `<tr><td>${esc(date(c.at))}</td><td>${c.search_id ?? "—"}${c.page > 1 ? ` <small>p${c.page}</small>` : ""}</td><td><span class="badge ${c.outcome === "ok" ? "" : "warning"}">${esc(c.outcome.replace("_", " "))}</span></td><td>${c.status_code ?? "—"}</td><td>${c.duration_ms == null ? "—" : duration(c.duration_ms)}</td><td>${c.fetched ?? "—"}</td><td>${c.new ?? "—"}</td><td class="muted">${esc(c.error || "")}</td></tr>`,
     )
     .join("");
-  $("checks-detail").innerHTML = `<article class="checks-detail"><h3>${esc(sourceName(source))}: last ${hours / 24} days</h3><div class="check-hours" aria-label="One square per hour, oldest first">${hourly || '<span class="muted">No hourly data yet.</span>'}</div><h4>Periods without a successful scan</h4>${outages}${errors ? `<h4>Most frequent errors</h4>${errors}` : ""}<h4>Latest checks</h4><div class="table-wrap"><table class="performance"><thead><tr><th>When</th><th>Search</th><th>Result</th><th>HTTP</th><th>Took</th><th>Offers</th><th>New</th><th>Error</th></tr></thead><tbody>${log || '<tr><td colspan="8" class="muted">None yet.</td></tr>'}</tbody></table></div></article>`;
+  $("checks-detail").innerHTML = `<article class="checks-detail"><h3>${esc(sourceName(source))}: last ${hours / 24} days</h3><div class="check-hours" aria-label="One square per hour, oldest first">${hourly || '<span class="muted">No hourly data yet.</span>'}</div><h4>Periods without a successful scan, last ${period}</h4>${outages}${errors ? `<h4>Most frequent errors, last ${period}</h4>${errors}` : ""}<h4>Latest checks</h4><div class="table-wrap"><table class="performance"><thead><tr><th>When</th><th>Search</th><th>Result</th><th>HTTP</th><th>Took</th><th>Offers</th><th>New</th><th>Error</th></tr></thead><tbody>${log || '<tr><td colspan="8" class="muted">None yet.</td></tr>'}</tbody></table></div></article>`;
   document.querySelectorAll(".checks-row").forEach((row) => {
     row.classList.toggle("selected", row.dataset.checksSource === source);
   });
