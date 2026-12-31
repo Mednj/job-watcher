@@ -37,10 +37,12 @@ def test_the_prepared_screen_is_the_current_one_without_reading(site, monkeypatc
     status = client.get("/api/status", headers=headers).json()
     app.state.openings.prepare()
 
-    def no_reading(_self):
+    def no_reading(*_args, **_kwargs):
         raise AssertionError("read the database")
 
-    monkeypatch.setattr(Store, "reader", no_reading)
+    # Only the session is looked up.
+    for work in ("jobs", "searches", "summary"):
+        monkeypatch.setattr(Store, work, no_reading)
     ready = client.get(FIRST + "&ready=1", headers=headers)
     assert ready.json() == now.json() and len(ready.json()) == 50
     assert ready.headers["X-Total-Count"] == now.headers["X-Total-Count"] == "60"

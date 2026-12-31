@@ -3,9 +3,10 @@ import hashlib
 import html
 import json
 import logging
+import threading
 import time
-from contextlib import asynccontextmanager
-from functools import partial
+from contextlib import asynccontextmanager, contextmanager
+from functools import partial, wraps
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Literal
@@ -163,10 +164,13 @@ def create_app(settings: Settings | None = None, run_monitor=True):
     last_touch = {}
 
     def track(request, kind, detail=None, user_id=None):
-        """Log account activity for the admin page; never let it break the request."""
+        """Log account activity for the admin page; never let it break the request.
+
+        Only from a request that `saves`.
+        """
         try:
             user_id = user_id or request.state.user["id"]
-            activity.record(request.app.state.store.db, user_id, kind, detail)
+            activity.record(request.state.store.db, user_id, kind, detail)
         except Exception:
             logger.exception("Could not record %s activity", kind)
 
@@ -188,6 +192,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             )
 
         app.state.store = store = open_store()
+        app.state.saving = threading.Lock()
         # The scanner saves on a connection of its own, in a thread of its own.
         scanner_store = open_store() if run_monitor else store
         app.state.monitor = monitor = Monitor(scanner_store, settings)
@@ -243,14 +248,14 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                 automation = token.startswith(AUTOMATION_PREFIX)
                 if automation:
                     # Checked before anything else: this key opens three routes and no more.
-                    user = request.app.state.store.automation_user(token)
+                    user = await in_reader(lambda store: store.automation_user(token))
                     if user and not automation_allowed(request.method, request.url.path):
                         return JSONResponse(
                             {"detail": "This key can only read applications and update status"},
                             status_code=403,
                         )
                 else:
-                    user = request.app.state.store.session_user(token)
+                    user = await in_reader(lambda store: store.session_user(token))
                 host = request.client.host if request.client else ""
                 if user:
                     request.state.user = user
@@ -258,6 +263,8 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                     if automation:
                         # Not a visit by the person: counted apart from their own activity.
                         request.app.state.notes.add(activity.automation_call, user["id"])
+                        if user.pop("key_due"):
+                            request.app.state.notes.add(activity.automation_key_used, user["id"])
                     elif request.headers.get("user-agent", "").startswith("job-watcher-mcp"):
                         # Requests the MCP server makes for an AI assistant (Claude...).
                         request.app.state.notes.add(
@@ -291,10 +298,6 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                     return JSONResponse(
                         {"detail": "Cross-origin writes are not allowed"}, status_code=403
                     )
-        if run_monitor and request.method not in ("GET", "HEAD", "OPTIONS"):
-            # This request will probably save something. If the scanner is saving, only
-            # this request waits, not every page.
-            await run_in_threadpool(request.app.state.store.wait_for_turn)
         start = time.perf_counter()
         response = await call_next(request)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
@@ -350,6 +353,32 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             with app.state.store.reader() as store:
                 return work(store, *args, **kwargs)
         return await run_in_threadpool(run)
+
+    @contextmanager
+    def saving():
+        """The website's own connection, for one thread at a time.
+
+        A save can wait seconds for the server's disk, or for the scanner's saves. Never
+        use this on the event loop: every page would wait too.
+        """
+        with app.state.saving:
+            yield app.state.store
+
+    def saves(endpoint):
+        """A route that saves: a plain function, so it runs in a worker thread."""
+        @wraps(endpoint)
+        def run(*args, request: Request, **kwargs):
+            with saving() as request.state.store:
+                return endpoint(*args, request=request, **kwargs)
+        return run
+
+    def reads(endpoint):
+        """A route that only reads, in a worker thread, on a read-only connection."""
+        @wraps(endpoint)
+        def run(*args, request: Request, **kwargs):
+            with app.state.store.reader() as request.state.store:
+                return endpoint(*args, request=request, **kwargs)
+        return run
 
     @app.get("/api/status")
     async def status(request: Request, ready: bool = False):
@@ -445,14 +474,18 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         # the total for the same filters travels in a header.
         response.headers["X-Total-Count"] = str(total)
         if q and q.strip():
-            track(request, "feed_query", {"query": q.strip(), "results": len(jobs)})
+            request.app.state.notes.add(
+                activity.record, user_id, "feed_query",
+                {"query": q.strip(), "results": len(jobs)},
+            )
         return jobs
 
     @app.post("/api/auth/login")
-    async def login(credentials: LoginInput, request: Request):
+    @saves
+    def login(credentials: LoginInput, request: Request):
         # Sign-in rate limiting is off for now at Mohamed's request (2026-12-14).
         # To restore it: check_auth_rate_limit(request, "login", 10, 900) -> 429.
-        user = request.app.state.store.authenticate(credentials.username, credentials.password)
+        user = request.state.store.authenticate(credentials.username, credentials.password)
         if not user:
             raise HTTPException(401, "Username or password is incorrect")
         track(
@@ -461,15 +494,16 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             user_id=user["id"],
         )
         return {
-            "token": request.app.state.store.create_session(user["id"]),
+            "token": request.state.store.create_session(user["id"]),
             "user": {"id": user["id"], "username": user["username"], "role": user["role"]},
         }
 
     @app.post("/api/auth/register", status_code=201)
-    async def register(credentials: RegisterInput, request: Request):
+    @saves
+    def register(credentials: RegisterInput, request: Request):
         if not check_auth_rate_limit(request, "register", 5, 3600):
             raise HTTPException(429, "Too many accounts created from this connection. Try later.")
-        store = request.app.state.store
+        store = request.state.store
         email = credentials.email or ""
         if email and store.authenticate_identity_taken(email):
             raise HTTPException(409, "An account already uses that email. Sign in instead.")
@@ -494,7 +528,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             user_id=user["id"],
         )
         return {
-            "token": request.app.state.store.create_session(user["id"]),
+            "token": request.state.store.create_session(user["id"]),
             "user": {"id": user["id"], "username": user["username"], "role": user["role"]},
         }
 
@@ -504,22 +538,24 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return {"id": user["id"], "username": user["username"], "role": user["role"]}
 
     @app.post("/api/auth/logout")
-    async def logout(request: Request):
+    @saves
+    def logout(request: Request):
         supplied = request.headers.get("authorization", "")
         token = supplied[7:] if supplied.startswith("Bearer ") else ""
-        request.app.state.store.revoke_session(token)
+        request.state.store.revoke_session(token)
         track(request, "logout")
         return {"ok": True}
 
     @app.put("/api/auth/password")
-    async def change_password(change: PasswordChange, request: Request):
-        if not request.app.state.store.change_password(
+    @saves
+    def change_password(change: PasswordChange, request: Request):
+        if not request.state.store.change_password(
             request.state.user["id"], change.current_password, change.new_password
         ):
             raise HTTPException(400, "Current password is incorrect")
         supplied = request.headers.get("authorization", "")
         token = supplied[7:] if supplied.startswith("Bearer ") else ""
-        request.app.state.store.revoke_session(token)
+        request.state.store.revoke_session(token)
         track(request, "password_changed")
         return {"ok": True, "detail": "Password changed; sign in again"}
 
@@ -537,8 +573,9 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             background.add_task(send_reset_link, request, asked.email, asked.language)
         return {"ok": True}
 
-    async def send_reset_link(request, email, language):
-        reset = request.app.state.store.create_password_reset(email, RESET_LINK_SECONDS)
+    def send_reset_link(request, email, language):
+        with saving() as store:
+            reset = store.create_password_reset(email, RESET_LINK_SECONDS)
         if not reset:
             return
         user, token = reset
@@ -548,27 +585,30 @@ def create_app(settings: Settings | None = None, run_monitor=True):
                 settings.mail_from or settings.smtp_username, user["email"],
                 f"{reset_origin}/#reset={token}", language, RESET_LINK_SECONDS // 60,
             )
-            await asyncio.to_thread(mailer.send, settings, message, user["email"])
+            mailer.send(settings, message, user["email"])
         except Exception as exc:
             # Only the type: SMTP errors can quote addresses.
             logger.error(
                 "Could not send the reset email for account %s: %s",
                 user["id"], type(exc).__name__,
             )
-            track(request, "password_reset_failed", {"error": type(exc).__name__}, user["id"])
+            outcome = "password_reset_failed", {"error": type(exc).__name__}
         else:
-            track(request, "password_reset_sent", user_id=user["id"])
+            outcome = "password_reset_sent", None
+        request.app.state.notes.add(activity.record, user["id"], *outcome)
 
     @app.post("/api/auth/reset-password")
-    async def reset_password(reset: PasswordReset, request: Request):
-        user_id = request.app.state.store.reset_password(reset.token, reset.new_password)
+    @saves
+    def reset_password(reset: PasswordReset, request: Request):
+        user_id = request.state.store.reset_password(reset.token, reset.new_password)
         if not user_id:
             raise HTTPException(400, "This reset link has expired or was already used.")
         track(request, "password_reset", user_id=user_id)
         return {"ok": True}
 
     @app.get("/api/monitoring/events")
-    async def monitoring_events(
+    @reads
+    def monitoring_events(
         request: Request,
         after: int = Query(default=0, ge=0),
         limit: int = Query(default=100, ge=1, le=500),
@@ -580,7 +620,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         """
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
-        store = request.app.state.store
+        store = request.state.store
         events = store.monitor_events(after, limit)
         return {
             "events": events,
@@ -589,11 +629,12 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         }
 
     @app.get("/api/admin/oncall")
-    async def oncall_status(request: Request):
+    @saves  # The first time, it creates the private ntfy topic.
+    def oncall_status(request: Request):
         """Paging setup for the administrator: ntfy topic, open pages, diagnosis."""
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
-        return request.app.state.monitor.reading(request.app.state.store).oncall.status()
+        return request.app.state.monitor.reading(request.state.store).oncall.status()
 
     @app.post("/api/admin/oncall/diagnosis")
     async def oncall_diagnosis_switch(request: Request, body: DiagnosisSwitch):
@@ -601,14 +642,23 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
         monitor = request.app.state.monitor
-        diagnosis.set_admin_switch(request.app.state.store, body.enabled)
+
+        def switch():
+            with saving() as store:
+                diagnosis.set_admin_switch(store, body.enabled)
+
+        def status():
+            with saving() as store:
+                return monitor.reading(store).oncall.status()
+
+        await run_in_threadpool(switch)
         await request.app.state.background.call(monitor.health.publish, {
             "kind": "diagnosis_switch", "severity": "info", "source": None,
             "title": "Claude analysis turned " + ("on" if body.enabled else "off"),
             "detail": f"Changed by {request.state.user['username']} on the Monitoring page.",
             "data": {"enabled": body.enabled},
         })
-        return monitor.reading(request.app.state.store).oncall.status()
+        return await run_in_threadpool(status)
 
     @app.post("/api/admin/oncall/test")
     async def oncall_test(request: Request):
@@ -699,14 +749,15 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             }
 
     @app.get("/api/mcp")
-    async def mcp_info(request: Request):
+    @reads
+    def mcp_info(request: Request):
         """How to connect an AI assistant over MCP, and who has used it."""
         url = (settings.mcp_public_url or str(request.base_url)).rstrip("/") + "/mcp"
         return {
             "enabled": bool(settings.mcp_public_url),
             "url": url,
             **activity.mcp_overview(
-                request.app.state.store.db, request.state.user, timezone=settings.timezone
+                request.state.store.db, request.state.user, timezone=settings.timezone
             ),
         }
 
@@ -733,17 +784,19 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return result
 
     @app.get("/api/users")
-    async def users(request: Request):
+    @reads
+    def users(request: Request):
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
-        return request.app.state.store.users()
+        return request.state.store.users()
 
     @app.post("/api/users", status_code=201)
-    async def add_user(user: UserCreate, request: Request):
+    @saves
+    def add_user(user: UserCreate, request: Request):
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
         try:
-            created = request.app.state.store.add_user(user.username, user.password)
+            created = request.state.store.add_user(user.username, user.password)
         except Exception as exc:
             if "UNIQUE constraint failed" in str(exc):
                 raise HTTPException(409, "That username is already in use") from None
@@ -751,29 +804,32 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return {"id": created["id"], "username": created["username"], "role": created["role"]}
 
     @app.patch("/api/users/{user_id}/active")
-    async def set_user_active(user_id: int, active: bool, request: Request):
+    @saves
+    def set_user_active(user_id: int, active: bool, request: Request):
         if request.state.user["role"] != "admin":
             raise HTTPException(403, "Administrator access required")
         if user_id == request.state.user["id"] and not active:
             raise HTTPException(400, "You cannot disable your own account")
-        if not request.app.state.store.set_user_active(user_id, active):
-            target = request.app.state.store.user(user_id)
+        if not request.state.store.set_user_active(user_id, active):
+            target = request.state.store.user(user_id)
             if not target:
                 raise HTTPException(404, "User not found")
             raise HTTPException(400, "Keep at least one administrator active")
         return {"ok": True}
 
     @app.get("/api/telegram/settings")
-    async def telegram_settings(request: Request):
-        return request.app.state.store.telegram_settings(request.state.user["id"])
+    @reads
+    def telegram_settings(request: Request):
+        return request.state.store.telegram_settings(request.state.user["id"])
 
     @app.put("/api/telegram/settings")
-    async def save_telegram_settings(config: TelegramSettings, request: Request):
-        request.app.state.store.save_telegram_settings(
+    @saves
+    def save_telegram_settings(config: TelegramSettings, request: Request):
+        request.state.store.save_telegram_settings(
             request.state.user["id"], config.bot_token, config.chat_id
         )
         track(request, "telegram_connected")
-        return request.app.state.store.telegram_settings(request.state.user["id"])
+        return request.state.store.telegram_settings(request.state.user["id"])
 
     @app.post("/api/telegram/detect-chat")
     async def detect_telegram_chat(request: Request):
@@ -784,9 +840,8 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             body = {}
         token = str((body or {}).get("bot_token") or "").strip()[:256]
         if not token:
-            token = (request.app.state.store.user(request.state.user["id"]) or {}).get(
-                "telegram_token", ""
-            )
+            user = await in_reader(lambda store: store.user(request.state.user["id"]))
+            token = (user or {}).get("telegram_token", "")
         try:
             async with httpx.AsyncClient(timeout=10) as client:
                 return await detect_chats(token, client)
@@ -794,19 +849,20 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             raise HTTPException(400, str(exc)) from None
 
     @app.delete("/api/telegram/settings")
-    async def clear_telegram_settings(request: Request):
-        request.app.state.store.clear_telegram_settings(request.state.user["id"])
+    @saves
+    def clear_telegram_settings(request: Request):
+        request.state.store.clear_telegram_settings(request.state.user["id"])
         track(request, "telegram_removed")
         return {"configured": False, "chat_id": ""}
 
     company_index = {"built": 0.0, "names": []}
 
-    def company_names():
+    def company_names(store):
         """Known companies (catalog first, then by offer count), rebuilt every 10 min."""
         if time.time() - company_index["built"] > 600:
             seen, names = set(), []
             catalog = [(value["name"], 10**9) for value in EMPLOYERS.values()]
-            counts = app.state.store.company_counts()
+            counts = store.company_counts()
             for name, count in sorted(catalog + counts, key=lambda item: -item[1]):
                 key = normalize(name)
                 if key and key not in seen and key not in ("not listed", "unknown"):
@@ -816,13 +872,14 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return company_index["names"]
 
     @app.get("/api/company-suggestions")
-    async def company_suggestions(
+    @reads
+    def company_suggestions(
         request: Request,
         q: str = Query(default="", max_length=100),
         limit: int = Query(default=12, ge=1, le=50),
     ):
         query = normalize(q)
-        names = company_names()
+        names = company_names(request.state.store)
         if not query:
             return [name for name, _ in names[:limit]]
         starts = [name for name, key in names if key.startswith(query)]
@@ -838,65 +895,74 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return (starts + words + inside)[:limit]
 
     @app.get("/api/priority-companies")
-    async def priority_companies(request: Request):
-        return request.app.state.store.priority_companies(request.state.user["id"])
+    @reads
+    def priority_companies(request: Request):
+        return request.state.store.priority_companies(request.state.user["id"])
 
     @app.post("/api/priority-companies")
-    async def add_priority_company(company: RecruiterBan, request: Request):
+    @saves
+    def add_priority_company(company: RecruiterBan, request: Request):
         track(request, "priority_added", {"company": company.name})
-        return request.app.state.store.add_priority_company(
+        return request.state.store.add_priority_company(
             company.name, request.state.user["id"]
         )
 
     @app.delete("/api/priority-companies/{name}")
-    async def remove_priority_company(name: str, request: Request):
-        if not request.app.state.store.remove_priority_company(name, request.state.user["id"]):
+    @saves
+    def remove_priority_company(name: str, request: Request):
+        if not request.state.store.remove_priority_company(name, request.state.user["id"]):
             raise HTTPException(404, "Company not found")
         return {"ok": True}
 
     @app.get("/api/recruiter-bans")
-    async def recruiter_bans(request: Request):
-        return request.app.state.store.banned_recruiters(request.state.user["id"])
+    @reads
+    def recruiter_bans(request: Request):
+        return request.state.store.banned_recruiters(request.state.user["id"])
 
     @app.post("/api/recruiter-bans")
-    async def ban_recruiter(ban: RecruiterBan, request: Request):
+    @saves
+    def ban_recruiter(ban: RecruiterBan, request: Request):
         track(request, "recruiter_blocked", {"company": ban.name})
-        return request.app.state.store.ban_recruiter(ban.name, request.state.user["id"])
+        return request.state.store.ban_recruiter(ban.name, request.state.user["id"])
 
     @app.delete("/api/recruiter-bans/{name}")
-    async def unban_recruiter(name: str, request: Request):
-        if not request.app.state.store.unban_recruiter(name, request.state.user["id"]):
+    @saves
+    def unban_recruiter(name: str, request: Request):
+        if not request.state.store.unban_recruiter(name, request.state.user["id"]):
             raise HTTPException(404, "Recruiter not found")
         return {"ok": True}
 
     @app.post("/api/jobs/{job_key}/opened")
-    async def mark_opened(job_key: str, request: Request):
-        if not request.app.state.store.mark_opened(job_key, request.state.user["id"]):
+    @saves
+    def mark_opened(job_key: str, request: Request):
+        if not request.state.store.mark_opened(job_key, request.state.user["id"]):
             raise HTTPException(404, "Opportunity not found")
-        track(request, "opened", activity.job_detail(request.app.state.store.db, job_key))
+        track(request, "opened", activity.job_detail(request.state.store.db, job_key))
         return {"key": job_key, "opened": True}
 
     @app.patch("/api/jobs/{job_key}/application")
-    async def update_application(job_key: str, update: ApplicationUpdate, request: Request):
-        if not request.app.state.store.set_applied(
+    @saves
+    def update_application(job_key: str, update: ApplicationUpdate, request: Request):
+        if not request.state.store.set_applied(
             job_key, update.applied, request.state.user["id"]
         ):
             raise HTTPException(404, "Opportunity not found")
         track(
             request, "applied" if update.applied else "unapplied",
-            activity.job_detail(request.app.state.store.db, job_key),
+            activity.job_detail(request.state.store.db, job_key),
         )
         return {"key": job_key, "applied": update.applied}
 
     @app.get("/api/applications")
-    async def applications(
+    @reads
+    def applications(
         request: Request,
         status: ApplicationStatus | None = None,
         q: str | None = Query(default=None, max_length=200),
         limit: int = Query(default=50, ge=1, le=100),
         offset: int = Query(default=0, ge=0),
     ):
-        result = request.app.state.store.tracked_applications(
+        result = request.state.store.tracked_applications(
             request.state.user["id"], status, q, limit, offset
         )
         if request.state.automation:
@@ -904,18 +970,20 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return result
 
     @app.get("/api/applications/{job_key}")
-    async def application(job_key: str, request: Request):
-        result = request.app.state.store.tracked_application(job_key, request.state.user["id"])
+    @reads
+    def application(job_key: str, request: Request):
+        result = request.state.store.tracked_application(job_key, request.state.user["id"])
         if not result:
             raise HTTPException(404, "Tracked application not found")
         return for_automation(result) if request.state.automation else result
 
     @app.put("/api/applications/{job_key}/status")
-    async def edit_application_status(
+    @saves
+    def edit_application_status(
         job_key: str, data: TrackingStatusUpdate, request: Request
     ):
         try:
-            result = request.app.state.store.update_tracking_status(
+            result = request.state.store.update_tracking_status(
                 job_key, request.state.user["id"], data.status, data.version
             )
         except ValueError as exc:
@@ -925,12 +993,14 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return for_automation(result)
 
     @app.get("/api/automation-key")
-    async def automation_key(request: Request):
-        return {"key": request.app.state.store.automation_key(request.state.user["id"])}
+    @reads
+    def automation_key(request: Request):
+        return {"key": request.state.store.automation_key(request.state.user["id"])}
 
     @app.post("/api/automation-key", status_code=201)
-    async def create_automation_key(request: Request):
-        store, user_id = request.app.state.store, request.state.user["id"]
+    @saves
+    def create_automation_key(request: Request):
+        store, user_id = request.state.store, request.state.user["id"]
         replaced = store.automation_key(user_id) is not None
         token = store.create_automation_key(user_id)
         track(request, "automation_key_replaced" if replaced else "automation_key_created")
@@ -942,16 +1012,18 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         )
 
     @app.delete("/api/automation-key")
-    async def revoke_automation_key(request: Request):
-        revoked = request.app.state.store.revoke_automation_key(request.state.user["id"])
+    @saves
+    def revoke_automation_key(request: Request):
+        revoked = request.state.store.revoke_automation_key(request.state.user["id"])
         if revoked:
             track(request, "automation_key_revoked")
         return {"ok": revoked}
 
     @app.post("/api/applications/{job_key}")
-    async def track_application(job_key: str, data: TrackingCreate, request: Request):
+    @saves
+    def track_application(job_key: str, data: TrackingCreate, request: Request):
         try:
-            result = request.app.state.store.add_tracking(
+            result = request.state.store.add_tracking(
                 job_key,
                 request.state.user["id"],
                 data.applied_on.isoformat() if data.applied_on else None,
@@ -960,13 +1032,14 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             raise HTTPException(409, str(exc)) from None
         if not result:
             raise HTTPException(404, "Opportunity not found")
-        track(request, "tracking_added", activity.job_detail(request.app.state.store.db, job_key))
+        track(request, "tracking_added", activity.job_detail(request.state.store.db, job_key))
         return result
 
     @app.put("/api/applications/{job_key}")
-    async def edit_application(job_key: str, data: TrackingUpdate, request: Request):
+    @saves
+    def edit_application(job_key: str, data: TrackingUpdate, request: Request):
         try:
-            result = request.app.state.store.update_tracking(
+            result = request.state.store.update_tracking(
                 job_key, request.state.user["id"], data
             )
         except ValueError as exc:
@@ -976,23 +1049,25 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return result
 
     @app.delete("/api/applications/{job_key}")
-    async def remove_application(job_key: str, request: Request):
-        if not request.app.state.store.remove_tracking(job_key, request.state.user["id"]):
+    @saves
+    def remove_application(job_key: str, request: Request):
+        if not request.state.store.remove_tracking(job_key, request.state.user["id"]):
             raise HTTPException(404, "Tracked application not found")
         return {"ok": True}
 
     @app.post("/api/searches/preview")
     async def preview_search(config: SearchInput, request: Request):
         # Matching runs off the event loop so a large preview never delays scans or alerts.
-        payloads = request.app.state.store.recent_payloads(
+        payloads = await in_reader(lambda store: store.recent_payloads(
             time.time() - 86400, config.sources, request.state.user["id"]
-        )
+        ))
         result = await asyncio.to_thread(preview, payloads, config)
         return {**result, "hours": 24}
 
     @app.post("/api/searches", status_code=201)
-    async def add_search(config: SearchInput, request: Request):
-        store = request.app.state.store
+    @saves
+    def add_search(config: SearchInput, request: Request):
+        store = request.state.store
         user_id = request.state.user["id"]
         if len(store.searches(user_id)) >= 30:
             raise HTTPException(400, "Maximum 30 saved searches")
@@ -1001,16 +1076,18 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return created
 
     @app.put("/api/searches/{search_id}")
-    async def update_search(search_id: int, config: SearchInput, request: Request):
-        result = request.app.state.store.update_search(search_id, config, request.state.user["id"])
+    @saves
+    def update_search(search_id: int, config: SearchInput, request: Request):
+        result = request.state.store.update_search(search_id, config, request.state.user["id"])
         if not result:
             raise HTTPException(404, "Search not found")
         track(request, "search_updated", activity.search_detail(config))
         return result
 
     @app.put("/api/searches/{search_id}/telegram")
-    async def set_search_alerts(search_id: int, body: SearchAlertsInput, request: Request):
-        result = request.app.state.store.set_search_alerts(
+    @saves
+    def set_search_alerts(search_id: int, body: SearchAlertsInput, request: Request):
+        result = request.state.store.set_search_alerts(
             search_id, body.enabled, request.state.user["id"]
         )
         if not result:
@@ -1023,15 +1100,17 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return result
 
     @app.get("/api/jobs/{job_key}/term-suggestions")
-    async def term_suggestions(job_key: str, request: Request):
-        result = request.app.state.store.term_suggestions(job_key, request.state.user["id"])
+    @reads
+    def term_suggestions(job_key: str, request: Request):
+        result = request.state.store.term_suggestions(job_key, request.state.user["id"])
         if result is None:
             raise HTTPException(404, "Offer not found")
         return result
 
     @app.post("/api/searches/{search_id}/synonyms")
-    async def add_synonyms(search_id: int, body: SynonymInput, request: Request):
-        store = request.app.state.store
+    @saves
+    def add_synonyms(search_id: int, body: SynonymInput, request: Request):
+        store = request.state.store
         try:
             result = store.add_synonyms(search_id, body.terms, request.state.user["id"])
         except ValidationError:
@@ -1041,29 +1120,31 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return result
 
     @app.delete("/api/searches/{search_id}")
-    async def delete_search(search_id: int, request: Request):
-        search = request.app.state.store.search(search_id, request.state.user["id"])
-        if not request.app.state.store.delete_search(search_id, request.state.user["id"]):
+    @saves
+    def delete_search(search_id: int, request: Request):
+        search = request.state.store.search(search_id, request.state.user["id"])
+        if not request.state.store.delete_search(search_id, request.state.user["id"]):
             raise HTTPException(404, "Search not found")
         if search:
             track(request, "search_deleted", activity.search_detail(search))
         return {"ok": True}
 
     @app.post("/api/searches/{search_id}/check", status_code=202)
-    async def check_search(search_id: int, request: Request):
-        search = request.app.state.store.search(search_id, request.state.user["id"])
+    @saves
+    def check_search(search_id: int, request: Request):
+        search = request.state.store.search(search_id, request.state.user["id"])
         if not search:
             raise HTTPException(404, "Search not found")
         if not search["enabled"]:
             raise HTTPException(400, "Resume the search before checking")
-        request.app.state.store.request_check(search_id, request.state.user["id"])
+        request.state.store.request_check(search_id, request.state.user["id"])
         track(request, "search_checked", {"name": search["name"]})
         return {"ok": True, "detail": "Check queued; source cooldowns still apply"}
 
     @app.post("/api/telegram/test")
     async def telegram_test(request: Request):
         monitor = request.app.state.monitor
-        user = request.app.state.store.user(request.state.user["id"])
+        user = await in_reader(lambda store: store.user(request.state.user["id"]))
         if not (user["telegram_token"] and user["telegram_chat_id"]):
             raise HTTPException(
                 400, "Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID in .env, then restart"
@@ -1092,8 +1173,9 @@ def create_app(settings: Settings | None = None, run_monitor=True):
         return {"ok": True}
 
     @app.post("/api/telegram/retry")
-    async def retry_telegram(request: Request):
-        request.app.state.store.retry_failed(request.state.user["id"])
+    @saves
+    def retry_telegram(request: Request):
+        request.state.store.retry_failed(request.state.user["id"])
         request.app.state.background.wake_delivery()
         return {"ok": True}
 

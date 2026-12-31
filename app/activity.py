@@ -153,6 +153,12 @@ def mcp_call(db, user_id, path, timezone, now=None):
             )
 
 
+def automation_key_used(db, user_id, now=None):
+    now = time.time() if now is None else now
+    with db:
+        db.execute("UPDATE automation_keys SET last_used=? WHERE user_id=?", (now, user_id))
+
+
 def automation_call(db, user_id, now=None):
     """Remember that an account's automation key was used, even once it is revoked."""
     now = time.time() if now is None else now
