@@ -215,22 +215,84 @@ async def test_blocks_in_a_row_wait_longer_each_time(store, clock):
     assert monitor.linkedin_strikes == 0
 
 
-async def test_a_lost_page_is_asked_for_again(store, clock):
-    java = add(store, "java")
-
-    async def first_page_then_block(client, config, offset=0):
-        if offset:
+def _listing_feed(calls, answers):
+    """A LinkedIn that answers each request in turn: None refuses, else has_more."""
+    async def fetcher(client, config, offset=0):
+        calls.append((offset, LINKEDIN_WINDOW.get()))
+        more = answers.pop(0)
+        if more is None:
             raise SourceError("Rate limited", None, status_code=429)
-        return PageJobs([], ["linkedin:1"], True, 10, [job(1, "Java dev")])
+        listing = job(len(calls), f"Java dev {len(calls)}")
+        return PageJobs([], [listing.key], more, offset + 10, [listing])
 
-    monitor = Monitor(store, Settings(), fetcher=first_page_then_block)
+    return fetcher
+
+
+async def _rounds(store, clock, java, answers, rounds):
+    calls = []
+    monitor = Monitor(store, Settings(), fetcher=_listing_feed(calls, answers))
     monitor.sleep = _no_sleep
-    monitor.feed_covered = {java["id"]: clock[0] - 200}
+    monitor.feed_covered = {java["id"]: clock[0] - 1800}
     monitor.last_sweep = {"feed": clock[0]}
-    await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
-    assert monitor.feed_covered == {java["id"]: clock[0] - 200}
-    clock[0] += 400
-    assert monitor.feed_window([store.search(java["id"])], clock[0]) == (720, False)
+    sent = []
+    for _ in range(rounds):
+        before = len(calls)
+        await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
+        sent.append(len(calls) - before)
+        clock[0] += 1800
+    return monitor, calls, sent
+
+
+async def test_a_round_cut_short_goes_on_from_the_refused_page(store, clock):
+    java = add(store, "java")
+    # Two pages then a refusal; next time the new offers, then the rest of the first round.
+    answers = [True, True, None, False, True, False]
+    monitor, calls, _ = await _rounds(store, clock, java, answers, 2)
+    assert calls == [
+        (0, 1920), (10, 1920), (20, 1920), (0, 1920), (20, 3721), (30, 3721),
+    ]
+    assert monitor.feed_backlog == []
+    assert titles(store, java["id"]) == {f"Java dev {n}" for n in (1, 2, 4, 5, 6)}
+
+
+async def test_a_refusal_while_catching_up_keeps_the_place(store, clock):
+    java = add(store, "java")
+    answers = [True, None, False, None, False, False]
+    monitor, calls, _ = await _rounds(store, clock, java, answers, 3)
+    assert [offset for offset, _ in calls] == [0, 10, 0, 10, 0, 10]
+    assert monitor.feed_backlog == []
+    # The search itself was read: only the source waits after the refusal.
+    assert not store.search(java["id"])["error"]
+
+
+async def test_catching_up_never_exceeds_the_page_limit(store, clock):
+    java = add(store, "java")
+    answers = [True, None, False, True, True, True, True]
+    monitor, calls, sent = await _rounds(store, clock, java, answers, 2)
+    assert sent == [2, Settings().max_pages]
+    assert monitor.feed_backlog[0]["offset"] == 50
+
+
+async def test_an_unanswered_round_only_stretches_the_window(store, clock):
+    java = add(store, "java")
+    monitor, calls, _ = await _rounds(store, clock, java, [None, False], 2)
+    assert calls == [(0, 1920), (0, 3720)]
+    assert monitor.feed_backlog == []
+
+
+async def test_old_or_deleted_leftovers_are_dropped_without_a_request(store, clock):
+    java, data = add(store, "java"), add(store, "data")
+    calls = []
+    monitor = Monitor(store, Settings(), fetcher=_listing_feed(calls, []))
+    monitor.sleep = _no_sleep
+    rest = {"offset": 10, "feed": None, "pages": 1}
+    monitor.feed_backlog = [
+        {**rest, "since": clock[0] - 90000, "ids": [java["id"]]},
+        {**rest, "since": clock[0] - 60, "ids": [data["id"]]},
+    ]
+    store.delete_search(data["id"])
+    await monitor.read_backlog(4)
+    assert calls == [] and monitor.feed_backlog == []
 
 
 async def test_a_busy_window_does_not_keep_growing(store, clock):
