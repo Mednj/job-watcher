@@ -274,6 +274,8 @@ function page(name) {
 }
 const isUnavailable = (source) =>
   (state.status?.unavailable_sources || []).includes(source);
+// Career sites switched off because they never answer; unlike placeholders, still shown.
+const pausedReason = (source) => state.status?.paused_sources?.[source];
 // One status per source, shared by the health strip and the connection cards.
 function sourceHealth(source, active) {
   const searches = active
@@ -288,7 +290,7 @@ function sourceHealth(source, active) {
   const [label, tone, problem] = !searches.length
     ? ["No searches", "idle", false]
     : unavailable
-      ? ["Not available", "idle", false]
+      ? [pausedReason(source) ? "Paused" : "Not available", "idle", false]
       : cooling
         ? ["Cooling down", "warning", true]
         : errors.length || issue?.kind === "failing"
@@ -360,11 +362,11 @@ function renderStatus() {
     `Updated ${new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" })}`;
   const renderConnection = (source) => {
     const h = sourceHealth(source, active);
-    return `<article class="connection${h.unavailable ? " unavailable" : ""}">${logo(source)}<div><h3>${sourceName(source)}</h3><p>${h.searches.length} active ${h.searches.length === 1 ? "search" : "searches"} · ${h.unavailable ? "No working integration yet" : h.latest ? `Last success ${esc(age(h.latest))}` : "Awaiting first scan"}</p>${h.searches.length && !h.unavailable ? pacingDescription(source) : ""}</div><span class="badge ${h.tone}">${h.label}</span></article>`;
+    return `<article class="connection${h.unavailable ? " unavailable" : ""}">${logo(source)}<div><h3>${sourceName(source)}</h3><p>${h.searches.length} active ${h.searches.length === 1 ? "search" : "searches"} · ${h.unavailable ? esc(pausedReason(source) || "No working integration yet") : h.latest ? `Last success ${esc(age(h.latest))}` : "Awaiting first scan"}</p>${h.searches.length && !h.unavailable ? pacingDescription(source) : ""}</div><span class="badge ${h.tone}">${h.label}</span></article>`;
   };
   renderHealthStrip(active);
   // Hide placeholder sources and those no active search uses.
-  const tracked = (key) => !isUnavailable(key) && active.some((search) => search.sources.includes(key));
+  const tracked = (key) => (!isUnavailable(key) || pausedReason(key)) && active.some((search) => search.sources.includes(key));
   const connectionList = (keys, empty) => {
     const shown = keys.filter(tracked);
     return shown.length
@@ -690,7 +692,7 @@ const workingBoards = () =>
 function syncBoards() {
   $("search-all-boards").checked = workingBoards().every((key) => $(`search-${key}`).checked);
   // Placeholder sources are hidden unless an existing search still selects them.
-  for (const source of state.status?.unavailable_sources || [])
+  for (const source of (state.status?.unavailable_sources || []).filter((key) => !pausedReason(key)))
     $(`search-${source}`).closest("label").hidden = !$(`search-${source}`).checked;
 }
 let previewTimer, previewRun = 0;
@@ -1707,7 +1709,7 @@ async function loadPerformance() {
             const now = !row.searches
               ? ["Not watched", "idle"]
               : unavailable
-                ? ["Not available", "idle"]
+                ? [pausedReason(row.source) ? "Paused" : "Not available", "idle"]
                 : row.failing
                   ? ["Failing", "warning"]
                   : ["OK", ""];

@@ -246,6 +246,8 @@ const FR = {
   "Across your saved searches": "Sur toutes vos recherches",
   "Independent checks for every source.": "Vérifications indépendantes par source.",
   "No working integration yet": "Pas encore d’intégration fonctionnelle",
+  "The site refuses every automated check": "Le site refuse toutes les vérifications automatiques",
+  "The site has not answered since 17 December 2026": "Le site ne répond plus depuis le 17 décembre 2026",
   "Awaiting first scan": "Premier passage en attente",
   // Saved searches
   "TELL YOUR RADAR WHAT TO LOOK FOR": "DITES AU RADAR CE QU’IL DOIT CHERCHER",
@@ -478,6 +480,8 @@ const FR_PATTERNS = [
   [/^(\d+) delivered · (\d+) waiting · (\d+) failed\. Send a test to verify the connection\.$/, (m) =>
     `${m[1]} envoyées · ${m[2]} en attente · ${m[3]} en échec. Envoyez un test pour vérifier la connexion.`],
   [/^All-time P95 (.+) · (\d+) over 5m$/, (m) => `95 % en moins de ${m[1]} · ${m[2]} au-delà de 5 min`],
+  [/^(\d+) active search(?:es)? · (The site .+)$/, (m) =>
+    `${m[1]} recherche${m[1] === "1" ? "" : "s"} active${m[1] === "1" ? "" : "s"} · ${fr(m[2]) || m[2]}`],
   [/^(\d+) active search(?:es)? · Last success (.+)$/, (m) =>
     `${m[1]} recherche${m[1] === "1" ? "" : "s"} active${m[1] === "1" ? "" : "s"} · dernier succès ${fr(m[2]) || m[2]}`],
   [/^(\d+) websites · (\d+) company career sites$/, (m) =>

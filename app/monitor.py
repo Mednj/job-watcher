@@ -10,7 +10,7 @@ import httpx
 from app import parsing
 from app.checklog import classify
 from app.config import Settings
-from app.employer_catalog import EMPLOYERS
+from app.employer_catalog import EMPLOYERS, PAUSED
 from app.employers import WORKDAY_FACETS, employer_accepts, shared_board, shares_query
 from app.freezes import FreezeWatch
 from app.health import HealthReporter
@@ -720,7 +720,8 @@ class Monitor:
                     for s in self.store.searches_for_source(source)
                     if s["source"] == source and s["enabled"] and s["next_check"] <= now
                 ] if (
-                    self.store.source_due(source, now)
+                    source not in PAUSED
+                    and self.store.source_due(source, now)
                     and self.source_status(source)["next_request"] <= now
                 ) else []
                 if candidates:

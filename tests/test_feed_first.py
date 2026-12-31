@@ -4,6 +4,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.config import Settings
+from app.employer_catalog import PAUSED
 from app.main import create_app
 from app.models import Job, SearchInput
 from app.providers import RESTRICTED, UNAVAILABLE
@@ -32,8 +33,9 @@ def test_publication_precision_only_trusts_sub_day_information(label, date, prec
 
 
 def test_placeholder_sources_are_reported_but_jobteaser_is_not():
-    assert set(UNAVAILABLE) == {"apec", "glassdoor", "indeed", "monster"}
-    assert set(UNAVAILABLE) < set(RESTRICTED)
+    placeholders = set(UNAVAILABLE) - set(PAUSED)
+    assert placeholders == {"apec", "glassdoor", "indeed", "monster"}
+    assert placeholders < set(RESTRICTED)
 
 
 def test_jobs_api_lists_matched_searches_and_status_lists_unavailable_sources(tmp_path):
@@ -57,6 +59,7 @@ def test_jobs_api_lists_matched_searches_and_status_lists_unavailable_sources(tm
 
         status = client.get("/api/status", headers=headers).json()
         assert status["unavailable_sources"] == list(UNAVAILABLE)
+        assert status["paused_sources"] == PAUSED
         assert status["source_issues"] == {}
         jobs = client.get("/api/jobs?include_unmatched=true", headers=headers).json()
         assert [j["key"] for j in jobs] == [job.key]

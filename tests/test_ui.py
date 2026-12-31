@@ -653,7 +653,7 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
         }]
         data["source_issues"] = {"hellowork": {"kind": "stalled", "since": now - 1200}}
         data["searches"] = [{
-            "id": 998, "name": "Health test", "sources": ["linkedin", "hellowork", "apec"],
+            "id": 998, "name": "Health test", "sources": ["linkedin", "hellowork", "apec", "lilly"],
             "keywords": "cloud", "location": "France", "contract": "any",
             "interval_seconds": 60, "exclude_keywords": [], "enabled": True,
             "initialized": True, "error": "apec: APEC search currently requires access approval",
@@ -661,6 +661,9 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
                 {"source": "apec", "initialized": False, "last_success": None, "last_count": 0,
                  "last_new": 0, "last_duration_ms": None, "next_check": now + 3600,
                  "error": "APEC search currently requires access approval"},
+                {"source": "lilly", "initialized": False, "last_success": None, "last_count": 0,
+                 "last_new": 0, "last_duration_ms": None, "next_check": now,
+                 "error": "Eli Lilly and Company returned HTTP 422"},
                 {"source": "hellowork", "initialized": True, "last_success": now - 30,
                  "last_count": 3, "last_new": 0, "last_duration_ms": 300,
                  "next_check": now + 30, "error": None},
@@ -695,7 +698,11 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
     assert page.locator("#connections .connection", has_text="APEC").count() == 0
     # Boards no active search uses are hidden too.
     assert page.locator("#connections .connection", has_text="Welcome to the Jungle").count() == 0
-    assert page.locator("#connections .connection").count() == 2
+    # A paused career site is no problem to fix, but it stays listed with the reason.
+    paused = page.locator("#connections .connection.unavailable")
+    assert paused.locator(".badge").inner_text() == "Paused"
+    assert "The site refuses every automated check" in paused.inner_text()
+    assert page.locator("#connections .connection").count() == 3
     page.get_by_role("button", name="Saved searches").click()
     card = page.locator("#searches .search-card")
     assert card.locator(".badge").first.inner_text() == "Watching"

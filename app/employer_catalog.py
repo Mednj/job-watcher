@@ -178,3 +178,12 @@ EMPLOYERS = {
         "host": "jobs.smartrecruiters.com",
     },
 }
+
+# Career sites switched off because they do not answer at all. Searches keep them
+# selected but send them no request. To resume one, remove its line and release.
+PAUSED = {
+    # HTTP 422 or 429 (security check) on every request ever logged, since 2026-12-12.
+    "lilly": "The site refuses every automated check",
+    # No answer from any network since 2026-12-17 17:13 Paris; it worked before that.
+    "schneider": "The site has not answered since 17 December 2026",
+}
