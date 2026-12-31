@@ -699,10 +699,10 @@ def test_feed_comes_first_and_health_strip_only_flags_real_breakage(page):
     # Boards no active search uses are hidden too.
     assert page.locator("#connections .connection", has_text="Welcome to the Jungle").count() == 0
     # A paused career site is no problem to fix, but it stays listed with the reason.
-    paused = page.locator("#connections .connection.unavailable")
-    assert paused.locator(".badge").inner_text() == "Paused"
-    assert "The site refuses every automated check" in paused.inner_text()
-    assert page.locator("#connections .connection").count() == 3
+    paused = page.locator("#employer-connections .connection.unavailable")
+    assert paused.locator(".badge").text_content() == "Paused"
+    assert "The site refuses every automated check" in paused.text_content()
+    assert page.locator("#connections .connection").count() == 2
     page.get_by_role("button", name="Saved searches").click()
     card = page.locator("#searches .search-card")
     assert card.locator(".badge").first.inner_text() == "Watching"
