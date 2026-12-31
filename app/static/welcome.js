@@ -21,7 +21,7 @@
   openWelcome();
 
   // ---------- The list of sites comes from the app, so it is always the real one ----------
-  const boards = ["linkedin", "hellowork", "wttj", "francetravail", "jobteaser", "polytech", "quirecrute"];
+  const boards = ["linkedin", "hellowork", "wttj", "francetravail", "jobteaser", "polytech", "quirecrute", "stationf"];
   $("welcome-boards").textContent = boards.map(sourceName).join(", ");
   $("welcome-employers").textContent = employerSources.map(sourceName).sort().join(", ");
 

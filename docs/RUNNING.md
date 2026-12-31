@@ -293,6 +293,14 @@ malformed replies, access restrictions and incomplete result windows report
 errors rather than a successful empty scan. Existing saved searches retain their
 selected sources; edit a search to enable Career Polytech.
 
+Station F (`https://jobs.stationf.co/`) is the campus's startup job board, run by
+Welcome to the Jungle. The app reads its public search page for the visitor search
+key, then asks for every offer in France in one request, about once a minute, and
+matches it to all searches locally (`app/stationf.py`). The key stays in memory and is
+read again daily or when refused. Some companies file internships as permanent jobs:
+a title that says stage or internship wins over that label. Experience filtering is
+unsupported and reports an error. Existing searches opt in by selecting Station F.
+
 Select any available sources for a search. Criteria are shared; each platform
 has independent status, scheduling, and backoff. Check now requests an immediate
 check of selected sources. Adding a platform starts its first scan; removing one

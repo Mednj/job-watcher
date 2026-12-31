@@ -126,6 +126,10 @@ async def fetch_extended(client, search: SearchInput, offset: int = 0):
         from app.quirecrute import fetch_quirecrute
 
         return await fetch_quirecrute(client, search)
+    if search.source == "stationf":
+        from app.stationf import fetch_stationf
+
+        return await fetch_stationf(client, search)
     if search.source == "polytech":
         from app.polytech import fetch_polytech
 

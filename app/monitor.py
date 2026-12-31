@@ -11,7 +11,7 @@ from app import parsing
 from app.checklog import classify
 from app.config import Settings
 from app.employer_catalog import EMPLOYERS
-from app.employers import SHARED_KINDS, WORKDAY_FACETS, employer_accepts, shares_query
+from app.employers import WORKDAY_FACETS, employer_accepts, shared_board, shares_query
 from app.freezes import FreezeWatch
 from app.health import HealthReporter
 from app.models import SOURCES, SearchInput
@@ -41,6 +41,8 @@ from app.visitor_cookies import load_cookies, save_cookies
 
 logger = logging.getLogger(__name__)
 
+# One small request reads all of Station F: every minute is quick and still light.
+STATIONF_GAP_SECONDS = 60
 # Every Workday board is hosted by the same company, which limits them together. After a
 # restart they are all due at once, so their first checks are spread out.
 WORKDAY_START_STAGGER_SECONDS = 15
@@ -279,7 +281,7 @@ class Monitor:
         """Every enabled search, from every account, that one request to a company site
         can serve; a search it cannot serve goes alone. Empty for the other sources."""
         source = chosen["source"]
-        if EMPLOYERS.get(source, {}).get("kind") not in SHARED_KINDS:
+        if not shared_board(source):
             return []
         if not shares_query(SearchInput.model_validate(chosen).for_source(source)):
             return [chosen]
@@ -294,7 +296,7 @@ class Monitor:
         if source == "linkedin" and self.settings.linkedin_merge:
             return 1
         searches = self.store.searches_for_source(source)
-        if EMPLOYERS.get(source, {}).get("kind") not in SHARED_KINDS:
+        if not shared_board(source):
             return len(searches)
         shared = sum(
             shares_query(SearchInput.model_validate(s).for_source(source)) for s in searches
@@ -606,7 +608,9 @@ class Monitor:
                 self.settings.linkedin_gap,
                 3600 / self.settings.linkedin_budget,
             )
-        if EMPLOYERS.get(source, {}).get("kind") in SHARED_KINDS:
+        if source == "stationf":
+            return max(self.settings.source_gap, STATIONF_GAP_SECONDS)
+        if shared_board(source):
             return max(self.settings.source_gap, self.settings.shared_board_gap)
         return self.settings.source_gap
 

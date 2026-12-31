@@ -25,6 +25,7 @@ SOURCE_NAMES = {
     "francetravail": "France Travail",
     "polytech": "Career Polytech",
     "quirecrute": "QuiRecrute",
+    "stationf": "Station F",
     **{key: value["name"] for key, value in EMPLOYERS.items()},
 }
 

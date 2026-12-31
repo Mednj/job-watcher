@@ -29,6 +29,7 @@ LOGO_DOMAINS = {
     "francetravail": "www.francetravail.fr",
     "polytech": "career.polytech.network",
     "quirecrute": "quirecrute.fr",
+    "stationf": "stationf.co",
     "amazon": "www.amazon.jobs",
     "worldline": "worldline.com",
     "deezer": "www.deezer.com",

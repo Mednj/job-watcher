@@ -206,7 +206,8 @@ def test_publication_sort_controls_order_and_preserves_filters_on_mobile(page):
 
 
 @pytest.mark.parametrize(
-    "source,label", [("polytech", "Career Polytech"), ("quirecrute", "QuiRecrute")]
+    "source,label", [("polytech", "Career Polytech"), ("quirecrute", "QuiRecrute"),
+                     ("stationf", "Station F")]
 )
 def test_public_source_can_be_saved_edited_and_filtered(page, source, label):
     page.get_by_role("button", name="＋ New search", exact=True).first.click()
@@ -781,7 +782,9 @@ def test_headline_numbers_opened_filter_and_search_form_helpers(page):
     page.locator("#search-all-boards").uncheck()
     assert not page.locator("#search-linkedin").is_checked()
     page.locator("#search-all-boards").check()
-    for source in ("linkedin", "hellowork", "wttj", "francetravail", "polytech", "quirecrute"):
+    for source in (
+        "linkedin", "hellowork", "wttj", "francetravail", "polytech", "quirecrute", "stationf",
+    ):
         assert page.locator(f"#search-{source}").is_checked()
     assert not page.locator("#search-jobteaser").is_checked()
     page.get_by_role("button", name="Alternance Data").click()

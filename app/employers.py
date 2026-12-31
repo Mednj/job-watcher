@@ -35,8 +35,15 @@ AVATURE_EARLY_CAREER = {"12716": "[141954]", "12716_format": "5063"}
 INTERN_TYPE = re.compile(r"\b(intern|internship|stage|stagiaire|trainee|student)s?\b")
 
 
+def shared_board(source):
+    """Whether one request to this source can serve several searches."""
+    return source == "stationf" or EMPLOYERS.get(source, {}).get("kind") in SHARED_KINDS
+
+
 def shares_query(search):
-    """Whether this search reads the same internship list as others on its board."""
+    """Whether this search reads the same list as others on its board."""
+    if search.source == "stationf":
+        return search.experience == "any"  # Every offer in France, whatever the contract.
     return (
         EMPLOYERS.get(search.source, {}).get("kind") in SHARED_KINDS
         and search.contract == "Stage"
