@@ -70,9 +70,10 @@ job before another candidate or captures every listing on a site.
   choice is saved in that browser without exposing it to other accounts.
 - **Persistent storage:** searches, source state, job history, user settings, and
   pending deliveries survive container restarts in the data volume.
-- **No silent failures:** every source check is logged (Monitoring > Check history), and
-  if scanning stops the admin's phone is paged through ntfy, with a Claude-written
-  diagnosis a minute later ([on-call](docs/ONCALL.md)).
+- **Failure detection:** source checks are logged (Monitoring > Check history).
+  Configured monitoring thresholds trigger administrator notifications through ntfy;
+  when AI diagnosis is enabled, Claude can propose a cause and next steps
+  ([on-call](docs/ONCALL.md)).
 - **Application progress:** explicitly opt in after confirming you applied, then
   manage statuses, dates, notes, and change history in **My applications**. Existing
   applied offers are not added automatically.
@@ -83,13 +84,14 @@ job before another candidate or captures every listing on a site.
 
 <sub>Made in Lucidchart, animated afterwards. Click for the still picture.</sub>
 
-The goal is to be first to apply, never miss an offer, and never fail silently. One
-pass through the system, left to right:
+The platform combines source monitoring, matching and queued alerts with operational
+checks. Coverage and delivery timing depend on upstream services and the deployment.
+One pass through the system, left to right:
 
 1. **Find.** The **scanner** runs one worker per job board. LinkedIn searches from every
    account that share a location, contract and experience level are fetched with **one
-   shared, paced query** (`((java) OR (data) OR ...)`), so each search is refreshed about
-   every minute without tripping LinkedIn's rate limit. JobTeaser runs in its own Chromium,
+   shared, paced query** (`((java) OR (data) OR ...)`). Refresh intervals depend on each
+   source's configured schedule, cooldowns and rate limits. JobTeaser runs in its own Chromium,
    driven over CDP. Every board has adaptive pacing: an HTTP 429 slows that board down, it
    is never bypassed.
 2. **Match.** New listings go through title matching with synonyms (DevOps also finds SRE,
@@ -100,16 +102,17 @@ pass through the system, left to right:
 4. **Watch.** Every check of every board is written to the **check history** (result,
    duration, error; 7 days in detail, 180 days hourly), visible under Monitoring > Check
    history.
-5. **Page.** The **health monitor** reads that history. If the scanner stops, or LinkedIn,
-   JobTeaser or HelloWork has no successful check for 10 minutes, the **on-call pager**
-   sends an urgent push to the admin's phone through [ntfy](https://ntfy.sh), repeats every
-   5 minutes while it lasts, and sends "back to normal" on recovery. Known faults heal
-   themselves first: a dead worker is restarted, a stuck JobTeaser Chromium is recycled.
+5. **Page.** The **health monitor** reads that history. If the scanner stops or a main
+   source exceeds its configured failure threshold, the **on-call pager** notifies the
+   administrator through [ntfy](https://ntfy.sh) and reports recovery. Configured recovery
+   actions include restarting a dead worker or recycling a stuck JobTeaser Chromium.
+   Thresholds and repeat intervals are described in [docs/ONCALL.md](docs/ONCALL.md).
 6. **Diagnose.** When an incident opens, the **Claude diagnosis agent** sends one compact
    bundle (the board's last 50 checks, its distinct errors, pacing and recent events) to
-   Claude Haiku with a fixed runbook. The cause, confidence, evidence and fix arrive on the
-   phone as a second message, a minute after the page. One call per incident, at most 20 a
-   day. Details: [docs/ONCALL.md](docs/ONCALL.md).
+   Claude Haiku with a fixed runbook. When enabled, a follow-up notification includes a
+   proposed cause, confidence, evidence and suggested action. It is an AI-assisted
+   assessment, not a confirmed diagnosis. One call per incident, at most 20 a day.
+   Details: [docs/ONCALL.md](docs/ONCALL.md).
 7. **Ask.** Users open the dashboard in a browser, and Claude (desktop, web or phone) can
    query the same data through the read-only **MCP endpoint** `/mcp`, signed in with
    OAuth 2.1. See [AI agents (MCP)](#ai-agents-mcp).
@@ -120,7 +123,8 @@ pass through the system, left to right:
 9. **Ship.** A pull request into `dev` is tested on GitHub's runners; the merge is checked
    once more, promoted to `test`, `pre-prod` and `main` in one push, and deployed by a
    self-hosted runner on the server (database backup, rollback images, health check),
-   live about 4 minutes after the merge. See [docs/CI_CD.md](docs/CI_CD.md).
+   after the required checks pass. Deployment time varies with the checks, image builds
+   and server health. See [docs/CI_CD.md](docs/CI_CD.md).
 
 ## Deployment
 
@@ -138,7 +142,8 @@ public cloud.
   `mcp-auth.sqlite3`), backed up and integrity-checked before every deployment.
 - **CI/CD:** GitHub Actions. Hosted runners lint and test (pytest in parallel, Playwright
   UI tests); a **self-hosted runner on the server** builds and boots the real image in
-  isolation and runs the production deploy. A merge into `dev` is live in about 4 minutes.
+  isolation and runs the production deploy after the required checks pass. Duration
+  depends on the checks, image builds and server health.
   Diagrams, tools and safety nets: [docs/CI_CD.md](docs/CI_CD.md).
 - **Promotion:** feature branch → `dev` → `test` → `pre-prod` → `main`. After the pull
   request into `dev`, promotion is automatic once the tests and the server boot check pass;
