@@ -77,7 +77,10 @@
             <p class="hero-lead">
               Job Watcher checks LinkedIn, HelloWork, Welcome to the Jungle and dozens of other sites in France for you. On most of them, a new offer reaches your phone almost instantly.
             </p>
-            <button class="primary hero-cta" type="button" data-auth="register-form" data-magnet>Create a free account</button>
+            <div class="hero-buttons">
+              <button class="primary hero-cta" type="button" data-auth="register-form" data-magnet>Create a free account</button>
+              <button class="text-button hero-film" type="button" data-film><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5.2v13.6L19 12z" /></svg><span>Watch the video</span></button>
+            </div>
             <p class="hero-note">All you need is an email address.</p>
           </div>
           <div class="hero-stage">
@@ -111,6 +114,19 @@
               <p class="offer-hint" id="offer-hint">Drag the card, or tap it to see the alert.</p>
             </div>
           </div>
+        </section>
+        <section class="film" aria-labelledby="film-title">
+          <div class="film-copy">
+            <h2 id="film-title">See it in one minute.</h2>
+            <p>A short cartoon that shows how a new offer gets to your phone.</p>
+          </div>
+          <div class="film-frame" id="film" data-src="/static/video/explainer.mp4">
+            <button class="film-cover" type="button" data-film aria-label="Watch the video">
+              <img src="/static/video/explainer-cover.webp" width="1280" height="720" alt="" loading="lazy" decoding="async" />
+              <span class="film-play" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M8 5.2v13.6L19 12z" /></svg><span>Watch, 59 seconds</span></span>
+            </button>
+          </div>
+          <p class="film-note">With sound and captions.</p>
         </section>
         <section class="speed" aria-labelledby="speed-title">
           <div>

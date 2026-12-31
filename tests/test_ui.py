@@ -1501,6 +1501,23 @@ def test_welcome_page_leads_a_new_visitor_to_an_account(visitor):
     page.locator("#auth-dialog").wait_for(state="hidden")
 
 
+def test_the_video_is_only_downloaded_when_someone_watches_it(visitor):
+    page = visitor(390, 844)
+    asked = []
+    page.on("request", lambda request: asked.append(request.url))
+    page.locator("#film").scroll_into_view_if_needed()
+    page.wait_for_function("document.querySelector('.film-cover img').naturalWidth > 0")
+    assert page.locator("#film video").count() == 0
+    assert not [url for url in asked if url.endswith(".mp4")]
+    # The link on the first screen and the picture both start the same player.
+    page.locator(".hero-film").click()
+    page.locator("#film video").wait_for()
+    assert page.locator(".film-cover").is_hidden()
+    assert page.locator("#film video").get_attribute("src") == "/static/video/explainer.mp4"
+    page.locator("#welcome header [data-auth]").click()
+    assert page.evaluate("document.querySelector('#film video').paused")
+
+
 def test_offer_card_can_be_dragged_and_flips_without_moving(visitor):
     page = visitor()
     card = page.locator("#offer-card")

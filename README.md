@@ -12,6 +12,12 @@ job before another candidate or captures every listing on a site.
 
 **Live app:** [job-watcher.yndevs.com](https://job-watcher.yndevs.com/) (create an account from the sign-in screen).
 
+## Job Watcher in 59 seconds
+
+[![The explainer video: a new offer appears and reaches the phone two seconds later](docs/images/explainer-preview.webp)](https://github.com/Mednj/job-watcher/blob/main/app/static/video/explainer.mp4)
+
+<sub>Click to watch the whole video, with sound. The offers are invented and the times are typical ones.</sub>
+
 ![Job Watcher dashboard: opportunity radar in dark mode](docs/images/dashboard.webp)
 
 <table>
