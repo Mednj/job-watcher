@@ -23,6 +23,7 @@ NAMES = {
     "jobteaser": "JobTeaser",
     "polytech": "Career Polytech",
     "quirecrute": "QuiRecrute",
+    "stationf": "Station F",
     "apec": "APEC",
     "glassdoor": "Glassdoor",
     "indeed": "Indeed",

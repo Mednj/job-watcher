@@ -92,6 +92,7 @@ const sourceNames = {
   francetravail: "France Travail (Pôle emploi)",
   polytech: "Career Polytech",
   quirecrute: "QuiRecrute",
+  stationf: "Station F",
   ...Object.fromEntries(employerSources.map((key) => [key, employerCatalog[key].name])),
 };
 const sources = Object.keys(sourceNames);
@@ -140,6 +141,7 @@ const safeJobUrl = (value) => {
     const url = new URL(value);
     const hosts = ["www.linkedin.com", "www.hellowork.com", "www.welcometothejungle.com",
       "candidat.francetravail.fr", "www.jobteaser.com", "career.polytech.network", "quirecrute.fr",
+      "jobs.stationf.co",
       ...employerSources.map((key) => employerCatalog[key].host)];
     return url.protocol === "https:" && !url.username && !url.password &&
       (!url.port || url.port === "443") && hosts.includes(url.hostname) ? url.href : "#";
@@ -682,7 +684,7 @@ async function refresh() {
 }
 // Boards that work today; employer sites and placeholders stay opt-in.
 const workingBoards = () =>
-  ["linkedin", "hellowork", "wttj", "francetravail", "polytech", "quirecrute"].filter(
+  ["linkedin", "hellowork", "wttj", "francetravail", "polytech", "quirecrute", "stationf"].filter(
     (source) => !isUnavailable(source),
   );
 function syncBoards() {

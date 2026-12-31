@@ -21,6 +21,7 @@ Source = Literal[
     "francetravail",
     "polytech",
     "quirecrute",
+    "stationf",
     "amazon",
     "worldline",
     "deezer",
@@ -62,6 +63,7 @@ SOURCES = (
     "francetravail",
     "polytech",
     "quirecrute",
+    "stationf",
     *EMPLOYERS,
 )
 
@@ -222,7 +224,9 @@ class Job:
         if (
             tier
             and (
-                self.source in ("hellowork", "wttj", "francetravail", "polytech", "quirecrute")
+                self.source in (
+                    "hellowork", "wttj", "francetravail", "polytech", "quirecrute", "stationf",
+                )
                 or self.source in EMPLOYERS
             )
             and search.contract not in ("any", "Stage")

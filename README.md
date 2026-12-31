@@ -187,6 +187,7 @@ treated as a successful search with zero results.
 | France Travail | Available | Public search, newest first; reads up to 20 results per check. Includes partner boards such as APEC and Cadremploi. |
 | Career Polytech | Available | Public offers, France and native contract filters; first 12 results per check. |
 | QuiRecrute | Available with permission | Public French offers; native contract filters and first 20 ranked results per check. |
+| Station F | Available | Startup offers in France from jobs.stationf.co; the whole board is read about every minute and matched locally. |
 | Company career sites | Public board adapters; access varies | 28 individually selectable employers in a collapsed list. Workday and Microsoft may return access restrictions; see [employer coverage](docs/EMPLOYERS.md). |
 | JobTeaser | Experimental browser adapter | Uses the dedicated Chromium profile in Compose; scans up to five pages by default. Challenges must be handled manually. |
 | APEC, Indeed, Glassdoor, Monster | Unavailable placeholders | APEC forbids robots, so its offers are read through France Travail instead. No approved search feed is configured. Current direct access tests were denied or challenged; selecting these sources reports an availability error. |
