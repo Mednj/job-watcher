@@ -22,7 +22,7 @@ from pydantic import ValidationError
 from app import activity, diagnosis, insights, mailer
 from app.background import Background, Notes
 from app.config import Settings
-from app.employer_catalog import EMPLOYERS
+from app.employer_catalog import EMPLOYERS, PAUSED
 from app.health import source_issues
 from app.logos import LogoCache
 from app.models import (
@@ -420,6 +420,7 @@ def create_app(settings: Settings | None = None, run_monitor=True):
             "telegram_error": monitor.delivery_error.get(user_id),
             "source_gap_seconds": settings.source_gap,
             "unavailable_sources": list(UNAVAILABLE),
+            "paused_sources": PAUSED,  # Part of the unavailable ones, with the reason.
             # Failing or stalled long enough to alert; shown in the dashboard health strip.
             "source_issues": source_issues(
                 store, monitor, user_id, time.time(), settings.failure_alert_seconds,

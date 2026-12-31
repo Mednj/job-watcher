@@ -6,7 +6,7 @@ from urllib.parse import urlencode
 import httpx
 from bs4 import BeautifulSoup
 
-from app.employer_catalog import EMPLOYERS
+from app.employer_catalog import EMPLOYERS, PAUSED
 from app.locations import is_french_location
 from app.models import Job, SearchInput, normalize
 from app.parsing import parse
@@ -35,7 +35,8 @@ RESTRICTED = {
 INTERNSHIP_TITLE = re.compile(r"(?<!\w)(?:stage|stagiaire|internship|intern|pfe)(?!\w)")
 # Integrations that cannot work today and fail by design. JobTeaser is listed in
 # RESTRICTED for public search but is monitored through its dedicated browser.
-UNAVAILABLE = tuple(source for source in RESTRICTED if source != "jobteaser")
+# Paused career sites are not checked, so they are no health problem either.
+UNAVAILABLE = (*(source for source in RESTRICTED if source != "jobteaser"), *PAUSED)
 
 
 def parse_wttj(payload):

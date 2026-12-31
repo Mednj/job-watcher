@@ -299,3 +299,22 @@ async def test_restart_spreads_workday_boards_and_keeps_their_filters(store, clo
     clock[0] = expires + 1
     restarted.load_workday_facets()
     assert facets == {}
+
+
+@pytest.mark.parametrize("source,asked", [("lilly", False), ("schneider", False), ("hp", True)])
+async def test_paused_career_sites_receive_no_request(store, clock, source, asked):
+    store.add_search(SearchInput(name="Paused", source=source, keywords="cloud"))
+    calls = []
+
+    async def fetcher(client, config, *args):
+        calls.append(config.source)
+        raise SourceError("Refused", 300, status_code=429)
+
+    monitor = Monitor(store, Settings(), fetcher=fetcher)
+    task = asyncio.create_task(monitor.source_loop(source))
+    for _ in range(50):
+        await asyncio.sleep(0)
+    assert not task.done()  # A finished worker would be paged as dead.
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+    assert bool(calls) is asked

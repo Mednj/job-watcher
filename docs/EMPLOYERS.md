@@ -27,6 +27,15 @@ tracking open links only on the configured HTTPS career-board hosts.
 | Greenhouse public job-board API | Datadog | Published board, filtered locally |
 | Ashby public job-posting API | Back Market, Qonto | Published board, including French secondary locations |
 
+## Paused boards
+
+Boards listed in `PAUSED` (`app/employer_catalog.py`) receive no request and raise no
+incident. Searches keep them selected, and the dashboard shows them as "Paused" with the
+reason. Paused since 2026-12-31: Eli Lilly (refused every check ever logged) and
+Schneider Electric (no answer from any network since 2026-12-17; try
+`https://careers.se.com/api/jobs` before resuming). To resume one, remove its line and
+release.
+
 ## Access and matching limits
 
 Read-only checks on 2026-12-07 returned valid search responses from 22 boards:

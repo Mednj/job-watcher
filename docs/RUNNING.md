@@ -187,7 +187,7 @@ administrator-only **Monitoring** page and event stream instead:
 Problems are merged across accounts, so each source has at most one open
 incident. Incident state is stored, so restarts neither repeat an event nor
 skip a recovery. Known unavailable integrations (APEC, Glassdoor, Indeed,
-Monster) appear only in the daily summary. Events are kept for 90 days.
+Monster) and paused career sites (`PAUSED` in `app/employer_catalog.py`) are left out. Events are kept for 90 days.
 
 The stream is `GET /api/monitoring/events` (administrators only). Without
 `after` it returns the latest events, newest first. A consumer that stores the
