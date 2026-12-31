@@ -12,7 +12,9 @@ self.addEventListener("activate", (event) => {
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method !== "GET" || url.origin !== self.location.origin ||
-      url.pathname.startsWith("/api/")) return;
+      url.pathname.startsWith("/api/") ||
+      // The browser streams videos in pieces: never copy them into the cache.
+      url.pathname.endsWith(".mp4")) return;
   event.respondWith(
     fetch(event.request)
       .then((response) => {

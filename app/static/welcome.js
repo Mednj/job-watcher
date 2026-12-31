@@ -20,6 +20,31 @@
   new MutationObserver(openWelcome).observe(root, { attributes: true, attributeFilter: ["class"] });
   openWelcome();
 
+  // ---------- The video: nothing of it is downloaded before someone asks to watch ----------
+  const film = $("film");
+  const cover = film.querySelector(".film-cover");
+  let player = null;
+  function watchFilm() {
+    film.scrollIntoView({ behavior: Motion.reduced.matches ? "auto" : "smooth", block: "center" });
+    if (!player) {
+      player = document.createElement("video");
+      Object.assign(player, { controls: true, playsInline: true, src: film.dataset.src });
+      player.setAttribute("aria-label", "Job Watcher in 59 seconds");
+      cover.hidden = true;
+      film.append(player);
+    }
+    player.focus({ preventScroll: true });
+    player.play().catch(() => {}); // The controls stay there if the browser refuses.
+  }
+  for (const button of document.querySelectorAll("[data-film]")) button.addEventListener("click", watchFilm);
+  // Signing in or signing up stops the sound.
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("[data-auth]")) player?.pause();
+  });
+  new MutationObserver(() => {
+    if (!root.classList.contains("signed-out")) player?.pause();
+  }).observe(root, { attributes: true, attributeFilter: ["class"] });
+
   // ---------- The list of sites comes from the app, so it is always the real one ----------
   const boards = ["linkedin", "hellowork", "wttj", "francetravail", "jobteaser", "polytech", "quirecrute", "stationf"];
   $("welcome-boards").textContent = boards.map(sourceName).join(", ");

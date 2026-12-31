@@ -4,6 +4,12 @@
 const FR = {
   // Welcome page
   "Job Watcher checks LinkedIn, HelloWork, Welcome to the Jungle and dozens of other sites in France for you. On most of them, a new offer reaches your phone almost instantly.": "Job Watcher consulte pour vous LinkedIn, HelloWork, Welcome to the Jungle et des dizaines d’autres sites en France. Sur la plupart, une nouvelle offre arrive sur votre téléphone presque instantanément.",
+  "Watch the video": "Voir la vidéo",
+  "See it in one minute.": "Une minute pour comprendre.",
+  "A short cartoon that shows how a new offer gets to your phone.": "Un petit dessin animé qui montre comment une nouvelle offre arrive sur votre téléphone.",
+  "Watch, 59 seconds": "Regarder, 59 secondes",
+  "With sound and captions.": "En anglais, avec son et sous-titres.",
+  "Job Watcher in 59 seconds": "Job Watcher en 59 secondes",
   "Fast is the whole point.": "La vitesse, c’est tout l’intérêt.",
   "New offers fill up quickly. Job Watcher tells you while they are still fresh.": "Les nouvelles offres partent vite. Job Watcher vous prévient tant qu’elles sont fraîches.",
   "between two checks on most sites": "entre deux vérifications sur la plupart des sites",
