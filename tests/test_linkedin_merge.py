@@ -11,6 +11,7 @@ from app.sources import (
     PageJobs,
     SourceError,
     feed_accepts,
+    feed_terms,
     linkedin_feed_query,
     merged_keywords,
     search_url,
@@ -267,6 +268,35 @@ async def test_a_search_left_out_of_a_round_keeps_its_own_window(store, clock):
     clock[0] += 1800
     await monitor.scan_group(monitor.linkedin_group(store.search(data["id"])))
     assert windows == [("java", 1920), ("data", 3720)]
+
+
+def _search(keywords, contract="any"):
+    return SearchInput(name="s", source="linkedin", keywords=keywords, contract=contract)
+
+
+@pytest.mark.parametrize("searches,expected", [
+    # A wider search replaces the narrower ones, whichever comes first.
+    ([("data engineer", "Stage"), ("Data", "Stage"), ("data analyst", "Stage")], ["Data"]),
+    ([("développeur", "any"), ("Developpeur java", "CDI")], ["développeur"]),
+    # A narrower contract does not find the offers of a wider one.
+    ([("data", "Stage"), ("data engineer", "any")], ["data", "data engineer"]),
+    ([("data", "Stage"), ("data", "CDI")], ["data", "data"]),
+    # Part of a word, "IT" (a list of its own) and operators are left alone.
+    ([("java", "any"), ("javascript", "any")], ["java", "javascript"]),
+    ([("IT", "any"), ("it support", "any")], ["IT", "it support"]),
+    ([("data", "any"), ("data OR cloud", "any")], ["data", "data OR cloud"]),
+])
+def test_only_the_widest_searches_go_into_the_query(searches, expected):
+    kept = feed_terms([_search(*search) for search in searches])
+    assert [config.keywords for config in kept] == expected
+
+
+def test_a_covered_search_joins_a_full_query(store):
+    wide, other = add(store, "data"), add(store, "java")
+    narrow = add(store, "data engineer")
+    group = Monitor(store, Settings(linkedin_merge_max=1)).linkedin_group(wide)
+    assert [s["id"] for s in group] == [wide["id"], narrow["id"]]
+    assert other["id"] not in [s["id"] for s in group]
 
 
 def test_same_keywords_share_one_place_in_the_query(store):

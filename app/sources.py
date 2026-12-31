@@ -242,13 +242,39 @@ def _term(config, with_contract):
     return f"({keywords})"
 
 
+OPERATORS = re.compile(r"[\"()]|(?<!\w)(?:OR|AND|NOT)(?!\w)|(?<!\S)-")
+
+
+def _covers(wide, narrow):
+    """Whether every LinkedIn result of `narrow` is also one of `wide`."""
+    if wide.contract not in ("any", narrow.contract):
+        return False
+    a, b = wide.keywords.strip(), narrow.keywords.strip()
+    if a.casefold() == b.casefold():
+        return True
+    if any(k.casefold() == "it" or OPERATORS.search(k) for k in (a, b)):
+        return False
+    return set(normalize(a).split()) <= set(normalize(b).split())
+
+
+def feed_terms(configs):
+    """The fewest searches whose keywords find what all of `configs` look for.
+
+    "data engineer" needs no term of its own next to "data": both words are required,
+    so its offers are already among those of "data". Keeping the OR list short lets
+    more searches share one request (2026-12-31: 42 different terms became 33).
+    """
+    kept = []
+    for config in configs:
+        if any(_covers(other, config) for other in kept):
+            continue
+        kept = [other for other in kept if not _covers(config, other)] + [config]
+    return kept
+
+
 def merged_keywords(configs, with_contract=False):
     """One LinkedIn query covering several searches: (a) OR (b) OR ..."""
-    terms = []
-    for config in configs:
-        term = _term(config, with_contract)
-        if term.casefold() not in (t.casefold() for t in terms):
-            terms.append(term)
+    terms = [_term(config, with_contract) for config in feed_terms(configs)]
     return "(" + " OR ".join(terms) + ")" if len(terms) > 1 else terms[0][1:-1]
 
 
