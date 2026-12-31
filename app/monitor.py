@@ -585,7 +585,7 @@ class Monitor:
                 )
         except asyncio.CancelledError:
             # A restart cut this check short and nothing was saved: waiting the whole
-            # 30 minute gap would lose it, so it is asked for again soon after start-up.
+            # hour would lose it, so it is asked for again soon after start-up.
             next_gap = self.settings.source_gap
             raise
         finally:

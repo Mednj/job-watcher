@@ -199,14 +199,14 @@ async def test_flapping_source_rings_at_most_once_an_hour(store, clock):
 async def test_linkedin_pages_after_two_missed_feed_rounds(store, clock):
     search(store)
     monitor, oncall, phone, _ = oncall_for(store, clock)
-    assert oncall.page_after("linkedin") == 3600  # 2 requests an hour: rounds 30 min apart.
+    assert oncall.page_after("linkedin") == 7200  # 1 request an hour: rounds an hour apart.
     store.checks.record("linkedin", "ok", now=T0)
-    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 1800)
-    clock[0] = T0 + 1860
+    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 3600)
+    clock[0] = T0 + 3660
     await oncall.tick()
     assert phone.messages == []  # One refused round is not an outage.
-    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 3590)
-    clock[0] = T0 + 3600
+    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 7190)
+    clock[0] = T0 + 7200
     await oncall.tick()
     await settle(oncall)
     assert phone.messages[0]["title"] == "LinkedIn: no successful scan"
@@ -335,8 +335,8 @@ async def test_diagnosis_is_sent_as_second_message(store, clock):
         return "Cause: LinkedIn rate limit.\nConfidence: high", None
 
     oncall.diagnose = answer
-    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 3500)
-    clock[0] = T0 + 3600
+    store.checks.record("linkedin", "rate_limited", status_code=429, now=T0 + 7100)
+    clock[0] = T0 + 7200
     await oncall.tick()
     await settle(oncall)
     assert [m["title"] for m in phone.messages] == [

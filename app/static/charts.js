@@ -311,8 +311,8 @@ const Charts = (() => {
     }
     return ticks;
   }
-  // A quiet slice keeps the last result for up to an hour: some boards are only
-  // checked every half hour, and waiting for the next round is not a failure.
+  // A quiet slice keeps the last result for up to two hours: some boards are only
+  // checked every hour, and waiting for the next round is not a failure.
   function slots(source) {
     let last = null, lastIndex = 0;
     return source.ok.map((ok, i) => {
@@ -322,7 +322,7 @@ const Charts = (() => {
         lastIndex = i;
         return last;
       }
-      return last && (i - lastIndex) * timeline.size <= 3600 ? `${last} kept` : "none";
+      return last && (i - lastIndex) * timeline.size <= 7200 ? `${last} kept` : "none";
     });
   }
   function boardRows(source, i) {
@@ -787,8 +787,8 @@ const Charts = (() => {
     "Longest without scan": "Plus longue absence",
     "Down (gaps > 10 min)": "En panne (écarts > 10 min)",
     "Phone paging": "Alertes sur le téléphone",
-    "Your phone rings through the free ntfy app when the scanner stops or JobTeaser or HelloWork go 10 minutes without a successful scan (LinkedIn: two missed 30-minute rounds). Each problem rings at most once an hour, until it recovers.":
-      "Votre téléphone sonne via l’application gratuite ntfy si le scanner s’arrête, ou si JobTeaser ou HelloWork restent 10 minutes sans passage réussi (LinkedIn : deux passages de 30 minutes manqués). Chaque problème sonne au plus une fois par heure, jusqu’au retour à la normale.",
+    "Your phone rings through the free ntfy app when the scanner stops or JobTeaser or HelloWork go 10 minutes without a successful scan (LinkedIn: two missed one-hour rounds). Each problem rings at most once an hour, until it recovers.":
+      "Votre téléphone sonne via l’application gratuite ntfy si le scanner s’arrête, ou si JobTeaser ou HelloWork restent 10 minutes sans passage réussi (LinkedIn : deux passages d’une heure manqués). Chaque problème sonne au plus une fois par heure, jusqu’au retour à la normale.",
     "Send test page": "Envoyer un test",
     "Paging:": "Alertes :",
     "Subscribe in the ntfy app to:": "Abonnez-vous dans l’application ntfy à :",
