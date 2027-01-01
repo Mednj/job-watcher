@@ -192,7 +192,7 @@ treated as a successful search with zero results.
 
 | Source | Current status | Coverage and limits |
 | --- | --- | --- |
-| LinkedIn | Available | Public guest results. Searches that share location, contract and experience use one merged, paced query; a short recent window is read to its last page. |
+| LinkedIn | Available | Public guest results. Searches that share location, contract and experience use one merged, paced query; each check reads one page, and later pages take turns with the newest offers. |
 | HelloWork | Available | Public search results; currently reads the newest result page. |
 | Welcome to the Jungle | Available | Public search endpoint; returns a limited ranked result window. |
 | France Travail | Available | Public search, newest first; reads up to 20 results per check. Includes partner boards such as APEC and Cadremploi. |
