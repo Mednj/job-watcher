@@ -162,7 +162,7 @@ class OnCall:
         """How long without a successful check before paging.
 
         The LinkedIn feed runs one round every 3600 / LINKEDIN_HOURLY_BUDGET seconds
-        (an hour): it pages after two missed rounds, not after one refused request.
+        (30 min): it pages after two missed rounds, not after one refused request.
         """
         limit = self.settings.page_after_seconds
         settings = self.settings
