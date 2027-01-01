@@ -75,8 +75,10 @@ class Monitor:
         self.last_sweep = {}
         # LinkedIn feed: until when each search's offers were read, and 429s in a row.
         self.feed_covered = {}
-        # Rounds a refusal cut short, oldest first: where to go on reading each one.
+        # Queries with pages left to read, oldest first, and whether the next check
+        # reads one of those pages instead of the newest offers.
         self.feed_backlog = []
+        self.feed_catch_up = False
         self.linkedin_strikes = 0
 
     async def start(self):
@@ -427,16 +429,19 @@ class Monitor:
     def feed_window(self, members, now):
         """(seconds, sweep) for the next shared LinkedIn query.
 
-        The window covers everything since the last round that got an answer, for the
+        The window covers everything since the last page 1 that got an answer, for the
         member waiting longest, plus a 2 minute overlap, never less than
         `linkedin_window`. It therefore follows the request pace by itself, and
-        stretches when page 1 is refused; later pages go to read_backlog. Every
+        stretches when page 1 is refused; later pages go to feed_backlog. Every
         `linkedin_sweep` seconds, or when nothing is known, a 24 h sweep runs instead.
         """
         for member in members:
-            # After a restart, or for a new search: go back to its last success.
+            # After a restart: go back to its last success, and one check more because
+            # that success may have been a later page of an older query.
             if member["id"] not in self.feed_covered and member.get("last_success"):
-                self.feed_covered[member["id"]] = member["last_success"]
+                self.feed_covered[member["id"]] = (
+                    member["last_success"] - self.min_gap("linkedin")
+                )
         known = [self.feed_covered.get(m["id"]) for m in members]
         covered = min(known) if known and all(known) else None
         last_sweep = self.last_sweep.setdefault("feed", now)
@@ -449,100 +454,77 @@ class Monitor:
 
         Keywords are joined with OR (see linkedin_feed_query); contract, city and
         experience that differ between searches are checked on our side by
-        feed_accepts. A short window is read to its last page because LinkedIn
-        orders results by relevance, not date. The sweep reads up to
-        `linkedin_sweep_pages` pages of the last 24 h and reports any offer the short
-        windows missed.
+        feed_accepts.
+
+        One check is one request. LinkedIn refused 7 of 9 second pages asked a minute
+        after the first (2026-12-31), so a later page waits for its own check: when
+        the newest offers have more pages, the next check reads the next one
+        (feed_backlog), then the newest offers again. The sweep reads the first page
+        of the last 24 h and reports any offer the short windows missed.
         """
-        configs = [SearchInput.model_validate(m).for_source("linkedin") for m in members]
-        feed = linkedin_feed_query(configs)
         now = time.time()
-        window_seconds, sweep = self.feed_window(members, now)
+        item = self.next_backlog() if self.feed_catch_up else None
+        self.feed_catch_up = False
+        if item:
+            members, feed, offset = item["members"], item["feed"], item["offset"]
+            number, window_seconds, sweep = item["pages"] + 1, int(now - item["since"]) + 1, False
+        else:
+            feed = linkedin_feed_query(
+                [SearchInput.model_validate(m).for_source("linkedin") for m in members]
+            )
+            number, (window_seconds, sweep) = 1, self.feed_window(members, now)
         if sweep:
             self.last_sweep["feed"] = now
         token = LINKEDIN_WINDOW.set(window_seconds)
-        max_pages = self.settings.linkedin_sweep_pages if sweep else self.settings.max_pages
         ids = [m["id"] for m in members]
         note = f"{'sweep' if sweep else 'feed'} {window_seconds}s {ids}"
+        if item:
+            note += " continued"
         start = time.perf_counter()
-        pages, complete, refused = [], False, False
         next_gap = None
         try:
-            page = await self.fetcher(self.client, feed)
-            pages.append(page)
-            self.store.checks.record(
-                "linkedin", "ok", duration_ms=(time.perf_counter() - start) * 1000,
-                fetched=len(getattr(page, "candidates", page)), error=note,
-            )
-            complete = not getattr(page, "has_more", False)
-            while not complete and len(pages) < max_pages:
-                # Pages of one round follow shortly; rounds keep the long gap.
-                await self.sleep(self.settings.linkedin_page_gap)
-                page_start = time.perf_counter()
-                try:
-                    page = await self.fetcher(self.client, feed, page.next_offset)
-                except SourceError as exc:
-                    refused = True
-                    self.store.checks.record(
-                        "linkedin", classify(exc.status_code, str(exc)),
-                        page=len(pages) + 1, status_code=exc.status_code,
-                        error=f"{exc} ({note})",
-                        duration_ms=(time.perf_counter() - page_start) * 1000,
-                    )
-                    if exc.status_code == 429:
-                        delay = self.linkedin_429_delay(exc.retry_after)
-                        self.restrict_source("linkedin", exc, delay)
-                    elif exc.retry_after:
-                        self.restrict_source("linkedin", exc, max(1, exc.retry_after))
-                    break
-                if not page.raw_keys or set(page.raw_keys) <= {
-                    k for p in pages for k in p.raw_keys
-                }:
-                    complete = True
-                    break
-                pages.append(page)
-                self.store.checks.record(
-                    "linkedin", "ok", page=len(pages),
-                    duration_ms=(time.perf_counter() - page_start) * 1000,
-                    fetched=len(getattr(page, "candidates", page)), error=note,
-                )
-                complete = not getattr(page, "has_more", False)
-            requests = len(pages) + (complete and page is not pages[-1])
+            page = await self.fetcher(self.client, feed, *([offset] if item else []))
             elapsed = (time.perf_counter() - start) * 1000
-            candidates = {job.key: job for p in pages for job in getattr(p, "candidates", p)}
-            raw_keys = [k for p in pages for k in getattr(p, "raw_keys", ())]
+            candidates = getattr(page, "candidates", page)
+            raw_keys = getattr(page, "raw_keys", ())
+            self.store.checks.record(
+                "linkedin", "ok", page=number, duration_ms=elapsed,
+                fetched=len(candidates), error=note,
+            )
+            more = bool(raw_keys) and page.has_more
             found, new_keys = 0, set()
-            for member, config in zip(members, configs):
-                was_known = member.get("last_success")
-                matched = [
-                    job for job in candidates.values() if feed_accepts(job, config, feed)
-                ]
-                if sweep and was_known:
-                    fresh = [
+            for member in members:
+                config = SearchInput.model_validate(member).for_source("linkedin")
+                matched = [job for job in candidates if feed_accepts(job, config, feed)]
+                if sweep and member.get("last_success"):
+                    new_keys.update(
                         job.key for job in matched
                         if not self.store.seen_any(member["id"], "linkedin", [job.key])
-                    ]
-                    new_keys.update(fresh)
+                    )
                 found += self.store.record_scan(member["id"], config, matched, elapsed)
                 if raw_keys:
                     self.store.mark_seen(member["id"], "linkedin", raw_keys)
             if found:
                 self.wake_delivery.set()
-            # An answered round moves the next window forward, even one that reached the
-            # page limit: LinkedIn sorts by relevance, so a longer window returns the
-            # same top results again, never completes, and used to grow to 24 h
-            # (2026-12-29). Pages lost to a refusal are read later from where it
-            # stopped (read_backlog). The sweep looks for other leftovers; it reads only
-            # part of its 24 h, so it counts only when it reached the end.
-            if complete or not sweep:
+            if item:
+                if more:
+                    item["offset"], item["pages"] = page.next_offset, number
+                else:
+                    self.feed_backlog.remove(item)
+            elif not (sweep and more):
+                # An answered page 1 moves the next window forward: LinkedIn sorts by
+                # relevance, so a longer window returns the same top results again and
+                # used to grow to 24 h (2026-12-29). A sweep counts only when its one
+                # page holds the whole 24 h.
                 for member in members:
                     self.feed_covered[member["id"]] = now
-            if refused and not sweep:
-                self.feed_backlog.append({
-                    "since": now - window_seconds, "offset": pages[-1].next_offset,
-                    "feed": feed, "ids": ids, "pages": len(pages),
-                })
-                del self.feed_backlog[:-FEED_BACKLOG_MAX]
+                if more:
+                    self.feed_backlog.append({
+                        "since": now - window_seconds, "offset": page.next_offset,
+                        "feed": feed, "ids": ids, "pages": 1,
+                    })
+                    del self.feed_backlog[:-FEED_BACKLOG_MAX]
+                self.feed_catch_up = bool(self.feed_backlog)
             if sweep and new_keys:
                 await self.report_sweep_misses(sorted(new_keys), window_seconds)
             self.linkedin_strikes = 0
@@ -551,12 +533,10 @@ class Monitor:
             if pacing["cooldown_until"] <= time.time():
                 gap, successes = recovered(pacing["gap_seconds"], pacing["successes"], minimum)
                 self.store.save_source_pacing("linkedin", gap, successes, 0)
-            if complete and not sweep:
-                await self.read_backlog(max_pages - requests)
         except SourceError as exc:
             self.store.checks.record(
-                "linkedin", classify(exc.status_code, str(exc)), status_code=exc.status_code,
-                error=f"{exc} ({note})",
+                "linkedin", classify(exc.status_code, str(exc)), page=number,
+                status_code=exc.status_code, error=f"{exc} ({note})",
                 duration_ms=(time.perf_counter() - start) * 1000,
             )
             retry_after = exc.retry_after
@@ -597,62 +577,21 @@ class Monitor:
                 max(self.store.source_ready_at("linkedin"), time.time() + next_gap),
             )
 
-    async def read_backlog(self, budget):
-        """Go on with rounds LinkedIn cut short, newest first, from the page it refused.
+    def next_backlog(self):
+        """The newest query with pages left to read, with its searches, or None.
 
-        Uses only the pages the current round left unread, so a round never sends more
-        requests than before. Offers posted since push older ones to later positions, so
-        going on from the saved offset can repeat an offer but does not jump over one.
+        Offers posted since push older ones to later positions, so going on from the
+        saved offset can repeat an offer but does not jump over one. Queries older than
+        24 h, or whose searches are all gone, are dropped.
         """
-        while self.feed_backlog and budget > 0:
+        rows = {s["id"]: s for s in self.store.searches_for_source("linkedin") if s["enabled"]}
+        while self.feed_backlog:
             item = self.feed_backlog[-1]
-            window = int(time.time() - item["since"]) + 1
-            rows = {s["id"]: s for s in self.store.searches_for_source("linkedin")
-                    if s["enabled"]}
-            members = [rows[i] for i in item["ids"] if i in rows]
-            if window >= 86400 or not members:
-                self.feed_backlog.pop()
-                continue
-            await self.sleep(self.settings.linkedin_page_gap)
-            budget -= 1
-            note = f"feed {window}s {item['ids']} continued"
-            number, start = item["pages"] + 1, time.perf_counter()
-            token = LINKEDIN_WINDOW.set(window)
-            try:
-                page = await self.fetcher(self.client, item["feed"], item["offset"])
-            except SourceError as exc:
-                self.store.checks.record(
-                    "linkedin", classify(exc.status_code, str(exc)), page=number,
-                    status_code=exc.status_code, error=f"{exc} ({note})",
-                    duration_ms=(time.perf_counter() - start) * 1000,
-                )
-                if exc.status_code == 429:
-                    delay = self.linkedin_429_delay(exc.retry_after)
-                    self.restrict_source("linkedin", exc, delay)
-                elif exc.retry_after:
-                    self.restrict_source("linkedin", exc, max(1, exc.retry_after))
-                return
-            finally:
-                LINKEDIN_WINDOW.reset(token)
-            elapsed = (time.perf_counter() - start) * 1000
-            candidates = getattr(page, "candidates", page)
-            self.store.checks.record(
-                "linkedin", "ok", page=number, duration_ms=elapsed,
-                fetched=len(candidates), error=note,
-            )
-            found = 0
-            for member in members:
-                config = SearchInput.model_validate(member).for_source("linkedin")
-                matched = [job for job in candidates if feed_accepts(job, config, item["feed"])]
-                found += self.store.record_scan(member["id"], config, matched, elapsed)
-                if page.raw_keys:
-                    self.store.mark_seen(member["id"], "linkedin", page.raw_keys)
-            if found:
-                self.wake_delivery.set()
-            if not page.has_more:
-                self.feed_backlog.pop()
-                continue
-            item["offset"], item["pages"] = page.next_offset, number
+            item["members"] = [rows[i] for i in item["ids"] if i in rows]
+            if item["members"] and time.time() - item["since"] < 86399:
+                return item
+            self.feed_backlog.pop()
+        return None
 
     def linkedin_window(self, search):
         """Seconds of LinkedIn history to ask for on this scan.

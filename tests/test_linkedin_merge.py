@@ -124,32 +124,6 @@ async def test_one_request_serves_every_search_with_its_own_matches(store, clock
     assert store.search(data["id"])["last_success"] == clock[0]
 
 
-async def test_short_window_reads_every_page_even_if_seen(store, clock):
-    java = add(store, "java")
-    add(store, "data")
-    offsets = []
-
-    async def fetcher(client, config, offset=0):
-        offsets.append(offset)
-        listing = job(offset + 1, "Java dev")
-        return PageJobs([], [listing.key], offset < 2, offset + 1, [listing])
-
-    monitor = Monitor(store, Settings(), fetcher=fetcher)
-    monitor.sleep = _no_sleep
-    members = monitor.linkedin_group(store.search(java["id"]))
-    for member in members:
-        store.db.execute(
-            "UPDATE search_sources SET last_success=? WHERE search_id=?",
-            (clock[0] - 30, member["id"]),
-        )
-        store.mark_seen(member["id"], "linkedin", ["linkedin:1", "linkedin:2", "linkedin:3"])
-    store.db.commit()
-    members = [store.search(m["id"]) for m in members]
-    monitor.last_sweep = {m["id"]: clock[0] for m in members}
-    await monitor.scan_group(members)
-    assert offsets == [0, 1, 2]
-
-
 async def test_failure_marks_every_member(store, clock):
     java = add(store, "java")
     data = add(store, "data")
@@ -228,91 +202,88 @@ def _listing_feed(calls, answers):
     return fetcher
 
 
-async def _rounds(store, clock, java, answers, rounds):
+async def _checks(store, clock, java, answers):
     calls = []
     monitor = Monitor(store, Settings(), fetcher=_listing_feed(calls, answers))
-    monitor.sleep = _no_sleep
-    monitor.feed_covered = {java["id"]: clock[0] - 1800}
+    monitor.feed_covered = {java["id"]: clock[0] - 3600}
     monitor.last_sweep = {"feed": clock[0]}
-    sent = []
-    for _ in range(rounds):
-        before = len(calls)
+    for number in range(1, len(answers) + 1):
         await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
-        sent.append(len(calls) - before)
-        clock[0] += 1800
-    return monitor, calls, sent
+        assert len(calls) == number  # One check is one request.
+        clock[0] += 3600
+    return monitor, calls
 
 
-async def test_a_round_cut_short_goes_on_from_the_refused_page(store, clock):
+async def test_later_pages_take_turns_with_the_newest_offers(store, clock):
     java = add(store, "java")
-    # Two pages then a refusal; next time the new offers, then the rest of the first round.
-    answers = [True, True, None, False, True, False]
-    monitor, calls, _ = await _rounds(store, clock, java, answers, 2)
-    assert calls == [
-        (0, 1920), (10, 1920), (20, 1920), (0, 1920), (20, 3721), (30, 3721),
-    ]
+    # Page 1 has more, page 2 is the last one, then only new offers are left to read.
+    monitor, calls = await _checks(store, clock, java, [True, False, False, False])
+    assert calls == [(0, 3720), (10, 7321), (0, 7320), (0, 3720)]
     assert monitor.feed_backlog == []
-    assert titles(store, java["id"]) == {f"Java dev {n}" for n in (1, 2, 4, 5, 6)}
+    assert titles(store, java["id"]) == {f"Java dev {n}" for n in (1, 2, 3, 4)}
 
 
-async def test_a_refusal_while_catching_up_keeps_the_place(store, clock):
+async def test_the_newest_query_is_continued_first(store, clock):
     java = add(store, "java")
-    answers = [True, None, False, None, False, False]
-    monitor, calls, _ = await _rounds(store, clock, java, answers, 3)
-    assert [offset for offset, _ in calls] == [0, 10, 0, 10, 0, 10]
-    assert monitor.feed_backlog == []
-    # The search itself was read: only the source waits after the refusal.
-    assert not store.search(java["id"])["error"]
-
-
-async def test_catching_up_never_exceeds_the_page_limit(store, clock):
-    java = add(store, "java")
-    answers = [True, None, False, True, True, True, True]
-    monitor, calls, sent = await _rounds(store, clock, java, answers, 2)
-    assert sent == [2, Settings().max_pages]
-    assert monitor.feed_backlog[0]["offset"] == 50
-
-
-async def test_an_unanswered_round_only_stretches_the_window(store, clock):
-    java = add(store, "java")
-    monitor, calls, _ = await _rounds(store, clock, java, [None, False], 2)
-    assert calls == [(0, 1920), (0, 3720)]
+    monitor, calls = await _checks(store, clock, java, [True, True, True, False, False, False])
+    # Pages 1 and 2, then a newer query and its page 2, then page 3 of the first one.
+    assert [offset for offset, _ in calls] == [0, 10, 0, 10, 0, 20]
     assert monitor.feed_backlog == []
 
 
-async def test_old_or_deleted_leftovers_are_dropped_without_a_request(store, clock):
+async def test_a_refused_later_page_keeps_its_place(store, clock):
+    java = add(store, "java")
+    monitor, calls = await _checks(store, clock, java, [True, None, False, False])
+    # After a refusal the newest offers go first, then the same page again.
+    assert [offset for offset, _ in calls] == [0, 10, 0, 10]
+    assert monitor.feed_backlog == []
+
+
+async def test_a_refused_first_page_only_stretches_the_window(store, clock):
+    java = add(store, "java")
+    monitor, calls = await _checks(store, clock, java, [None, False])
+    assert calls == [(0, 3720), (0, 7320)]
+    assert monitor.feed_backlog == []
+
+
+async def test_old_or_deleted_leftovers_are_dropped(store, clock):
     java, data = add(store, "java"), add(store, "data")
-    calls = []
-    monitor = Monitor(store, Settings(), fetcher=_listing_feed(calls, []))
-    monitor.sleep = _no_sleep
-    rest = {"offset": 10, "feed": None, "pages": 1}
+    monitor = Monitor(store, Settings())
     monitor.feed_backlog = [
-        {**rest, "since": clock[0] - 90000, "ids": [java["id"]]},
-        {**rest, "since": clock[0] - 60, "ids": [data["id"]]},
+        {"since": clock[0] - 90000, "ids": [java["id"]]},
+        {"since": clock[0] - 60, "ids": [data["id"]]},
     ]
     store.delete_search(data["id"])
-    await monitor.read_backlog(4)
-    assert calls == [] and monitor.feed_backlog == []
+    assert monitor.next_backlog() is None and monitor.feed_backlog == []
+
+
+async def test_a_sweep_is_one_page_and_does_not_count_as_read(store, clock):
+    java = add(store, "java")
+    calls = []
+    monitor = Monitor(store, Settings(), fetcher=_listing_feed(calls, [True, False]))
+    monitor.feed_covered = {java["id"]: clock[0] - 3600}
+    monitor.last_sweep = {"feed": clock[0] - Settings().linkedin_sweep}
+    for _ in range(2):
+        await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
+        clock[0] += 3600
+    assert calls == [(0, 86400), (0, 7320)]
+
+
+def test_a_restart_looks_back_one_check_further(store, clock):
+    java = add(store, "java")
+    monitor = Monitor(store, Settings())
+    monitor.last_sweep = {"feed": clock[0]}
+    # The last success may have been a later page, read one check after page 1.
+    member = {**java, "last_success": clock[0] - 600}
+    assert monitor.feed_window([member], clock[0]) == (600 + 3600 + 120, False)
 
 
 async def test_a_busy_window_does_not_keep_growing(store, clock):
     java = add(store, "java")
-    windows = []
-
-    async def always_more(client, config, offset=0):
-        windows.append(LINKEDIN_WINDOW.get())
-        listing = job(len(windows), "Java dev")
-        return PageJobs([], [listing.key], True, offset + 10, [listing])
-
-    monitor = Monitor(store, Settings(), fetcher=always_more)
-    monitor.sleep = _no_sleep
-    monitor.feed_covered = {java["id"]: clock[0] - 6 * 3600}
-    monitor.last_sweep = {"feed": clock[0]}
-    for _ in range(3):
-        await monitor.scan_group(monitor.linkedin_group(store.search(java["id"])))
-        clock[0] += 1800
-    # Five pages a round, then back to the time since the previous round.
-    assert windows[::5] == [6 * 3600 + 120, 1920, 1920]
+    monitor, calls = await _checks(store, clock, java, [True] * 8)
+    # One more hour after the 24 h sweep, which took a check, then no further growth.
+    assert [w for offset, w in calls if offset == 0] == [3720, 7320, 86400, 10920, 7320]
+    assert len(monitor.feed_backlog) == 3
 
 
 async def test_a_search_left_out_of_a_round_keeps_its_own_window(store, clock):
